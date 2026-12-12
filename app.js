@@ -7849,16 +7849,23 @@ function ExercisePicker({
   const [eq, setEq] = useState(null);
   const query = q.trim().toLowerCase();
   // Search beats filters: if you typed "spoto" you want it whatever is selected.
-  const hits = LIB.filter(x => (!query || x.n.toLowerCase().includes(query)) && (query || !cat || x.c === cat) && (query || !eq || x.e === eq));
+  const mine = new Set(existing || []);
+  const hits = LIB.filter(x => !mine.has(x.n) && (!query || x.n.toLowerCase().includes(query)) && (query || !cat || x.c === cat) && (query || !eq || x.e === eq));
   // Your own movements carry no catalogue metadata, so they have to be filtered on
   // what can actually be inferred: the lift pattern from the name, and nothing at
   // all about equipment. A movement we can't place stays out of a filtered list
   // rather than claiming to be an arm exercise. Search still finds everything.
+  /* The movements you already train come first, all of them. They used to be
+     filtered down to the ones the catalogue had never heard of, so adding your
+     own squat to a Tuesday meant scrolling three hundred movements to find it. */
   const ownCat = n => {
+    const L = libFind(n);
+    if (L) return L.c;
     const c = liftClass(n);
     return c === "other" ? null : c;
   };
-  const own = (existing || []).filter(n => !libFind(n) && (!query || n.toLowerCase().includes(query)) && (query || (!cat || ownCat(n) === cat) && !eq));
+  const ownEq = n => (libFind(n) || {}).e || null;
+  const own = (existing || []).filter(n => (!query || n.toLowerCase().includes(query)) && (query || (!cat || ownCat(n) === cat) && (!eq || ownEq(n) === eq)));
   const canCustom = query.length > 1 && !LIB.some(x => x.n.toLowerCase() === query) && !(existing || []).some(n => n.toLowerCase() === query);
   const eqName = k => {
     const E = LIB_EQUIP.find(x => x.k === k);
@@ -7935,7 +7942,14 @@ function ExercisePicker({
       margin: "0 -4px",
       padding: "0 4px"
     }
-  }, own.map(n => /*#__PURE__*/React.createElement("div", {
+  }, own.length > 0 && !query && /*#__PURE__*/React.createElement("div", {
+    style: {
+      ...label,
+      fontSize: 9,
+      color: C.faint,
+      margin: "0 0 4px"
+    }
+  }, "Your movements"), own.map(n => /*#__PURE__*/React.createElement("div", {
     key: n,
     style: {
       display: "flex",
@@ -7968,7 +7982,14 @@ function ExercisePicker({
     }
   }, "yours")), /*#__PURE__*/React.createElement(HowTo, {
     name: n
-  }))), hits.map(x => /*#__PURE__*/React.createElement("div", {
+  }))), own.length > 0 && hits.length > 0 && !query && /*#__PURE__*/React.createElement("div", {
+    style: {
+      ...label,
+      fontSize: 9,
+      color: C.faint,
+      margin: "14px 0 4px"
+    }
+  }, "The library"), hits.map(x => /*#__PURE__*/React.createElement("div", {
     key: x.n,
     style: {
       display: "flex",
@@ -12223,7 +12244,7 @@ function TickLogger({
     style: {
       color: C.muted
     }
-  }, "How much to track"), " in Plan."));
+  }, "How much to track"), " when you edit the day."));
 }
 function TimedLogger({
   state,
@@ -12536,7 +12557,7 @@ function BlockSheet({
       padding: "11px 0",
       textAlign: "left",
       width: "100%",
-      borderBottom: `1px solid ${C.line}`,
+      borderTop: `1px solid ${C.line}`,
       WebkitTapHighlightColor: "transparent"
     }
   }, t);
@@ -15479,7 +15500,7 @@ function HistoryTab({
       fontSize: 14,
       padding: "28px 16px"
     }
-  }, "No lifts yet. Add one in the Train tab to start tracking strength over time.");
+  }, "No lifts yet. Add one on the Train screen to start tracking strength over time.");
   const cur = sel && state.exercises[sel] ? sel : names[0];
   const iconBtn = {
     background: "none",

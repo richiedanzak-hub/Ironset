@@ -4754,16 +4754,21 @@ function ExercisePicker({ open, onClose, onPick, existing }) {
   const [eq, setEq] = useState(null);
   const query = q.trim().toLowerCase();
   // Search beats filters: if you typed "spoto" you want it whatever is selected.
-  const hits = LIB.filter((x) => (!query || x.n.toLowerCase().includes(query))
+  const mine = new Set(existing || []);
+  const hits = LIB.filter((x) => !mine.has(x.n) && (!query || x.n.toLowerCase().includes(query))
     && (query || !cat || x.c === cat) && (query || !eq || x.e === eq));
   // Your own movements carry no catalogue metadata, so they have to be filtered on
   // what can actually be inferred: the lift pattern from the name, and nothing at
   // all about equipment. A movement we can't place stays out of a filtered list
   // rather than claiming to be an arm exercise. Search still finds everything.
-  const ownCat = (n) => { const c = liftClass(n); return c === "other" ? null : c; };
-  const own = (existing || []).filter((n) => !libFind(n)
-    && (!query || n.toLowerCase().includes(query))
-    && (query || ((!cat || ownCat(n) === cat) && !eq)));
+  /* The movements you already train come first, all of them. They used to be
+     filtered down to the ones the catalogue had never heard of, so adding your
+     own squat to a Tuesday meant scrolling three hundred movements to find it. */
+  const ownCat = (n) => { const L = libFind(n); if (L) return L.c;
+    const c = liftClass(n); return c === "other" ? null : c; };
+  const ownEq = (n) => (libFind(n) || {}).e || null;
+  const own = (existing || []).filter((n) => (!query || n.toLowerCase().includes(query))
+    && (query || ((!cat || ownCat(n) === cat) && (!eq || ownEq(n) === eq))));
   const canCustom = query.length > 1 && !LIB.some((x) => x.n.toLowerCase() === query) && !(existing || []).some((n) => n.toLowerCase() === query);
   const eqName = (k) => { const E = LIB_EQUIP.find((x) => x.k === k); return E ? E.t : ""; };
   return (
@@ -4789,6 +4794,9 @@ function ExercisePicker({ open, onClose, onPick, existing }) {
         </div>
       )}
       <div style={{ maxHeight: "52vh", overflowY: "auto", overscrollBehavior: "contain", WebkitOverflowScrolling: "touch", margin: "0 -4px", padding: "0 4px" }}>
+        {own.length > 0 && !query && (
+          <div style={{ ...label, fontSize: 9, color: C.faint, margin: "0 0 4px" }}>Your movements</div>
+        )}
         {own.map((n) => (
           <div key={n} style={{ display: "flex", alignItems: "center", gap: 8, borderBottom: `1px solid ${C.line}` }}>
             <button onClick={() => { onPick(n); onClose(); }} style={{ ...pickRow, borderBottom: "none", flex: 1, minWidth: 0 }}>
@@ -4798,6 +4806,9 @@ function ExercisePicker({ open, onClose, onPick, existing }) {
             <HowTo name={n} />
           </div>
         ))}
+        {own.length > 0 && hits.length > 0 && !query && (
+          <div style={{ ...label, fontSize: 9, color: C.faint, margin: "14px 0 4px" }}>The library</div>
+        )}
         {hits.map((x) => (
           <div key={x.n} style={{ display: "flex", alignItems: "center", gap: 8, borderBottom: `1px solid ${C.line}` }}>
             <button onClick={() => { onPick(x.n); onClose(); }} style={{ ...pickRow, borderBottom: "none", flex: 1, minWidth: 0 }}>
@@ -6734,7 +6745,7 @@ function TickLogger({ sel, slot, state, hue, done, onToggle, onPick }) {
       </Btn>
       <div style={{ fontSize: 11, color: C.faint, lineHeight: 1.5, marginTop: 11 }}>
         No weight or reps are kept for this one, so nothing about it reaches your estimates.
-        Change that under <b style={{ color: C.muted }}>How much to track</b> in Plan.
+        Change that under <b style={{ color: C.muted }}>How much to track</b> when you edit the day.
       </div>
     </Card>
   );
@@ -6881,7 +6892,7 @@ function BlockSheet({ open, onClose, program, setProgram, stats, libraryCount,
   const link = (t, onClick, col) => (
     <button onClick={onClick} style={{ background: "none", border: "none", color: col || C.muted,
       fontWeight: 700, fontSize: 12.5, cursor: "pointer", padding: "11px 0", textAlign: "left",
-      width: "100%", borderBottom: `1px solid ${C.line}`, WebkitTapHighlightColor: "transparent" }}>{t}</button>
+      width: "100%", borderTop: `1px solid ${C.line}`, WebkitTapHighlightColor: "transparent" }}>{t}</button>
   );
   return (
     <Sheet open={open} onClose={onClose} title="This block">
@@ -8586,7 +8597,7 @@ function HistoryTab({ state, sel, setSel, models, deleteSet, updateSet, deleteEx
   const names = Object.keys(state.exercises);
   if (names.length === 0)
     return <Card style={{ textAlign: "center", color: C.muted, fontSize: 14, padding: "28px 16px" }}>
-      No lifts yet. Add one in the Train tab to start tracking strength over time.
+      No lifts yet. Add one on the Train screen to start tracking strength over time.
     </Card>;
   const cur = sel && state.exercises[sel] ? sel : names[0];
   const iconBtn = { background: "none", border: "none", color: C.faint, cursor: "pointer", padding: 4 };
