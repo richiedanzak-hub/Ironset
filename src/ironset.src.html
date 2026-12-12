@@ -1747,7 +1747,12 @@ function App() {
   const [state, setState] = useState(loadState);
   // Where the app opens. The dashboard is a reasonable guess and the wrong one
   // for anybody who reads it after training rather than before.
-  const [tab, setTab] = useState(() => ((loadState().settings || {}).homeTab) || "dash");
+  // A training app opens on the day you are training. The dashboard is a thing
+  // you read after, and it is one tap away.
+  const [tab, setTab] = useState(() => {
+    const h = (loadState().settings || {}).homeTab;
+    return h === "dash" ? "dash" : "train";
+  });
   const [custom, setCustom] = useState(false);
   // Noticing you can't train today happens on Train, not Plan. This carries that
   // one intent across: open Plan on that date with the day's tools already up.
@@ -1755,7 +1760,6 @@ function App() {
   // Which door onboarding went through, so Plan can open on the right thing
   // rather than leaving someone on an empty calendar they did not ask for.
   const [planDoor, setPlanDoor] = useState(null);
-  const openDayTools = (dateStr) => { setFocusDay(dateStr); setTab("plan"); };
   const [sel, setSel] = useState(null);
   const [showSettings, setShowSettings] = useState(false);
   // A new build has been cached underneath us. Never swap it in mid-set — offer it.
@@ -1976,8 +1980,7 @@ function App() {
 
   const tabs = [
     { id: "dash", label: "Dashboard", icon: Gauge },
-    { id: "train", label: "Train", icon: Activity },
-    { id: "plan", label: "Plan", icon: Calendar },
+    { id: "train", label: "Train", icon: Calendar },
     { id: "history", label: "History", icon: TrendingUp },
   ];
 
@@ -2032,10 +2035,9 @@ function App() {
             <DashboardTab {...{ state, models, analysis, unit, setTab, setState, setSel, openCustomize: () => setCustom(true) }} />
           )}
           {tab === "train" && (
-            <TrainTab {...{ state, setState, sel, setSel, models, addExercise, updateExercise, logSet, updateSet, deleteSet, settings: state.settings, setSetting, denoms, meetDays, meetName, setTab, openDayTools, saveClip, dropClip }} />
-          )}
-          {tab === "plan" && (
-            <ProgramTab {...{ state, setState, setTab, setSel, models, focusDay, onFocusDone: () => setFocusDay(null),
+            <TrainTab {...{ state, setState, setSel, sel, models, addExercise, updateExercise, logSet, updateSet,
+              deleteSet, settings: state.settings, setSetting, denoms, meetDays, meetName, saveClip, dropClip,
+              focusDay, onFocusDone: () => setFocusDay(null),
               openDoor: planDoor, onDoorDone: () => setPlanDoor(null) }} />
           )}
           {tab === "history" && (
@@ -2071,8 +2073,8 @@ function App() {
       <CustomizeSheet open={custom} onClose={() => setCustom(false)} state={state} setState={setState}
         models={models} analysis={analysis} />
       {!state.settings.onboarded && <Onboarding unit={state.settings.unit} onDone={(patch, seeds, door) => { 
-        if (door === "train") setTab("train");
-        else { setTab("plan"); setPlanDoor(door); }
+        setTab("train");
+        if (door !== "train") setPlanDoor(door);
         setState((s) => {
         const exercises = { ...s.exercises };
         (seeds || []).forEach((sd) => {
@@ -4377,9 +4379,9 @@ function CustomizeSheet({ open, onClose, state, setState, models, analysis }) {
 
       {rule}
       <div style={head}>Open the app on</div>
-      <Segmented value={S.homeTab || "dash"} onChange={(v) => set("homeTab", v)}
-        options={[{ value: "dash", label: "Dashboard" }, { value: "train", label: "Train" }, { value: "plan", label: "Plan" }]} />
-      <div style={note}>Where you land when you open IRONSET. Straight to Train if the dashboard is something you read afterwards rather than before.</div>
+      <Segmented value={S.homeTab === "dash" ? "dash" : "train"} onChange={(v) => set("homeTab", v)}
+        options={[{ value: "train", label: "Train" }, { value: "dash", label: "Dashboard" }]} />
+      <div style={note}>Where you land when you open IRONSET. Train is the calendar and the day you are on; the dashboard is what you read afterwards rather than before.</div>
     </Sheet>
   );
 }
@@ -6054,9 +6056,16 @@ function ProgramPicker({ open, onClose, state, days, onGenerate }) {
   );
 }
 
-function ProgramTab({ state, setState, setTab, setSel, models, focusDay, onFocusDone, openDoor, onDoorDone }) {
+/* THE ONE SCREEN. Planning and training were two tabs that described the same
+   thing — a day, and what is on it — so moving between "what am I doing" and
+   "doing it" meant leaving the screen. One calendar now, one day under it, and
+   the day is either being trained or being written depending on which is
+   useful; neither needs a tab of its own. */
+function TrainTab({ state, setState, setSel, sel: selLift, models, addExercise, updateExercise, logSet, updateSet,
+                    deleteSet, settings, setSetting, denoms, meetDays, meetName, saveClip, dropClip,
+                    focusDay, onFocusDone, openDoor, onDoorDone }) {
   const program = state.program || null;
-  const [sel, setSelDate] = useState(todayStr());
+  const [day, setDay] = useState(todayStr());
   const [cur, setCur] = useState(() => { const d = new Date(); return { y: d.getFullYear(), m: d.getMonth() }; });
   const [picking, setPicking] = useState(null);
   const [cloning, setCloning] = useState(false);
@@ -6071,7 +6080,13 @@ function ProgramTab({ state, setState, setTab, setSel, models, focusDay, onFocus
   // The days map as it was before the last operation. Undo is one assignment back,
   // which is the whole reason these operations return a new map instead of mutating.
   const [undo, setUndo] = useState(null);
-  const setProgram = (fn) => setState((s) => ({ ...s, program: typeof fn === "function" ? fn(s.program) : fn }));
+  /* Adding a movement to a Tuesday should not first require you to decide you are
+     "on a programme". There is no empty-state wall any more, so the block gets
+     created the moment something is written into it and never before. */
+  const setProgram = (fn) => setState((s) => {
+    const base = s.program || newProgram();
+    return { ...s, program: typeof fn === "function" ? fn(base) : fn };
+  });
   /* The same carry-forward Train has. Editing a block in Plan is if anything MORE
      likely to be a block-level decision than editing it in the gym, so having the
      offer in only one of the two places was the wrong half. */
@@ -6113,7 +6128,7 @@ function ProgramTab({ state, setState, setTab, setSel, models, focusDay, onFocus
   // Arriving from Train's "Can't train this?" lands on that date with the tools open.
   useEffect(() => {
     if (!focusDay) return;
-    setSelDate(focusDay);
+    setDay(focusDay);
     const d = dayStart(focusDay);
     setCur({ y: d.getFullYear(), m: d.getMonth() });
     setDayOpen(true);
@@ -6132,47 +6147,35 @@ function ProgramTab({ state, setState, setTab, setSel, models, focusDay, onFocus
     return m;
   }, [state.exercises, state.ticks]);
 
-  if (!program) {
-    return (
-      <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-        <Card style={{ textAlign: "center", padding: "30px 20px" }}>
-          <div style={{ fontFamily: DISPLAY, fontWeight: 700, fontSize: 24, letterSpacing: "0.04em" }}>BUILD A PROGRAM</div>
-          <div style={{ fontSize: 13.5, color: C.muted, marginTop: 10, lineHeight: 1.6 }}>
-            Lay your sessions out on the calendar — main work, variations, accessories — and Train opens each day already loaded.
-            Every load still comes from your own estimator; the program only decides what you&rsquo;re doing, never how heavy.
-          </div>
-          {/* Answering six questions beats scrolling forty-five structures you have
-              no way to tell apart, so it goes first. The other two doors stay. */}
-          <Btn kind="primary" style={{ width: "100%", marginTop: 20 }}
-            onClick={() => { setProgram(newProgram()); setCoachOpen(true); }}>Build me a block</Btn>
-          <Btn kind="ghost" style={{ width: "100%", marginTop: 9 }}
-            onClick={() => { setProgram(newProgram()); setPicking2(true); }}>Choose from {PROGRAMS.length} programmes</Btn>
-          <Btn kind="ghost" style={{ width: "100%", marginTop: 9 }} onClick={() => setProgram(newProgram())}>
-            Build my own
-          </Btn>
-        </Card>
-        <div style={{ fontSize: 11.5, color: C.faint, textAlign: "center", lineHeight: 1.6 }}>
-          Nothing here is required. Skip it and the app works exactly as it does now.
-        </div>
-      </div>
-    );
-  }
-
-  const days = program.days || {};
-  const slots = days[sel] || [];
-  const did = loggedOn(state, sel);
-  const selDate = dayStart(sel);
-  const weekNo = weekNoFor(program, sel);
-  const thisWeek = weekDates(sel);
+  const days = (program && program.days) || {};
+  /* Which of the two things you are doing to this day. Behind today you are
+     training it; ahead of today there is nothing to train yet, so you are
+     writing it. Either can be asked for by hand — backdating a session, or
+     looking at what Thursday says — but neither needs choosing most of the time. */
+  const past = day <= todayStr();
+  const [editing, setEditing] = useState(false);
+  const [monthOpen, setMonthOpen] = useState(false);
+  const [blockOpen, setBlockOpen] = useState(false);
+  useEffect(() => { setEditing(false); }, [day]);
+  // Opening the month grid should land on the month you are in, not the month you
+  // last happened to leave it on.
+  useEffect(() => { const d = dayStart(day); setCur({ y: d.getFullYear(), m: d.getMonth() }); }, [day]);
+  const mode = (!past || editing) ? "edit" : "train";
+  const slots = days[day] || [];
+  const did = loggedOn(state, day);
+  const selDate = dayStart(day);
+  // Week N of a block only means anything when there is a block.
+  const weekNo = program ? weekNoFor(program, day) : 0;
+  const thisWeek = weekDates(day);
   const weekCount = thisWeek.reduce((a, d) => a + ((days[d] || []).length), 0);
-  const isPast = sel < todayStr();
+  const isPast = day < todayStr();
 
   const writeDay = (dateStr, next) => setProgram((pr) => {
     const nd = { ...(pr.days || {}) };
     if (next && next.length) nd[dateStr] = next; else delete nd[dateStr];
     return { ...pr, days: nd };
   });
-  const writeSlots = (next) => writeDay(sel, next);
+  const writeSlots = (next) => writeDay(day, next);
   const addSlot = (name) => writeSlots([...slots, newSlot(name)]);
   const moveSlot = (i, d) => {
     const j = i + d;
@@ -6215,7 +6218,7 @@ function ProgramTab({ state, setState, setTab, setSel, models, focusDay, onFocus
       if (rule === "rep") return { ...base, reps: Math.max(1, sl.reps - 1) };
       return base;
     };
-    for (const d of weekDates(sel)) {
+    for (const d of weekDates(day)) {
       const src = (pr.days || {})[d] || [];
       if (src.length) nd[addDays(d, 7)] = src.map(bump);
     }
@@ -6226,12 +6229,12 @@ function ProgramTab({ state, setState, setTab, setSel, models, focusDay, onFocus
   // Arming an operation closes the sheet and hands the calendar over as the target
   // picker. Tapping the day you want beats a date field twice over: fewer taps, and
   // you can see what is already booked while you choose.
-  const arm = (kind) => { setDayOpen(false); setPending({ kind, from: sel }); };
+  const arm = (kind) => { setDayOpen(false); setPending({ kind, from: day }); };
   // Arming from a slot card, which lives below the calendar — so the calendar it
   // wants you to tap is off the top of the screen unless we go and get it.
   const armSlot = (sl) => {
     setDayOpen(false);
-    setPending({ kind: "slot", from: sel, slotId: sl.id, ex: sl.ex });
+    setPending({ kind: "slot", from: day, slotId: sl.id, ex: sl.ex });
     try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch (e) {}
   };
   const runOp = (kind, from, to, mode) => {
@@ -6239,19 +6242,19 @@ function ProgramTab({ state, setState, setTab, setSel, models, focusDay, onFocus
       : kind === "copy" ? copyDay(days, from, to, mode)
       : swapDays(days, from, to);
     applyDays(next, (kind === "move" ? "Moved to " : kind === "copy" ? "Copied to " : "Swapped with ") + niceDay(to));
-    setSelDate(to);
+    setDay(to);
   };
   // A calendar tap is a destination while something is armed, and an ordinary day
   // selection the rest of the time.
   const pickDay = (ds) => {
-    if (!pending) { setSelDate(ds); return; }
+    if (!pending) { setDay(ds); return; }
     const { kind, from } = pending;
     setPending(null);
     if (ds === from) return;
     if (kind === "slot") {
       applyDays(moveSlotToDay(days, from, ds, pending.slotId),
         `Moved ${shortLift(pending.ex)} to ${niceDay(ds)}`);
-      setSelDate(ds);
+      setDay(ds);
       return;
     }
     // A swap is unambiguous whatever is on either day. Move and copy have to ask
@@ -6260,11 +6263,11 @@ function ProgramTab({ state, setState, setTab, setSel, models, focusDay, onFocus
     runOp(kind, from, ds, "replace");
   };
   const shiftBlock = (n) => {
-    const merged = shiftCollisions(days, sel, n);
-    applyDays(shiftFrom(days, sel, n),
+    const merged = shiftCollisions(days, day, n);
+    applyDays(shiftFrom(days, day, n),
       `Pushed ${n > 0 ? "forward" : "back"} ${Math.abs(n) === 7 ? "a week" : "a day"}`
       + (merged ? ` · ${merged} day${merged === 1 ? "" : "s"} combined` : ""));
-    setSelDate(addDays(sel, n));
+    setDay(addDays(day, n));
   };
 
   // "Done" counts planned days you actually logged something on, not every day you
@@ -6278,78 +6281,63 @@ function ProgramTab({ state, setState, setTab, setSel, models, focusDay, onFocus
   })();
 
   const shift = (d) => setCur((c) => { const n = new Date(c.y, c.m + d, 1); return { y: n.getFullYear(), m: n.getMonth() }; });
-  const jumpToday = () => { const d = new Date(); setCur({ y: d.getFullYear(), m: d.getMonth() }); setSelDate(todayStr()); };
+  const jumpToday = () => { const d = new Date(); setCur({ y: d.getFullYear(), m: d.getMonth() }); setDay(todayStr()); };
+  const navBtn = { width: 30, height: 30, borderRadius: R.pill, border: `1px solid ${C.line}`,
+    background: "rgba(255,255,255,0.03)", color: C.muted, cursor: "pointer", display: "grid",
+    placeItems: "center", WebkitTapHighlightColor: "transparent", padding: 0, flexShrink: 0 };
+  // "Dec 8 – 14", or across a month boundary "Dec 29 – Jan 4".
+  const spanLabel = (() => {
+    const w = weekDates(day), a = dayStart(w[0]), b = dayStart(w[6]);
+    const mo = (d) => d.toLocaleDateString(undefined, { month: "short" });
+    return a.getMonth() === b.getMonth()
+      ? `${mo(a)} ${a.getDate()} – ${b.getDate()}`
+      : `${mo(a)} ${a.getDate()} – ${mo(b)} ${b.getDate()}`;
+  })();
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      <Card accent={C.red}>
-        <input value={program.name} onChange={(e) => setProgram((pr) => ({ ...pr, name: e.target.value }))}
-          style={{ width: "100%", background: "none", border: "none", outline: "none", color: C.text,
-            fontFamily: SANS, fontWeight: 800, fontSize: 21, letterSpacing: "-0.02em", padding: 0 }} />
-        <div style={{ display: "flex", gap: 12, marginTop: 14, flexWrap: "wrap", alignItems: "flex-end" }}>
-          <div style={{ flex: "1 1 150px" }}>
-            <div style={{ fontSize: 10.5, color: C.muted, marginBottom: 6, fontWeight: 700 }}>Block starts</div>
-            <input type="date" value={program.startDate} onChange={(e) => setProgram((pr) => ({ ...pr, startDate: e.target.value || todayStr() }))}
-              style={{ width: "100%", background: "rgba(0,0,0,0.35)", border: `1px solid ${C.line}`, borderRadius: R.input,
-                padding: "0 13px", height: 44, color: C.text, fontFamily: MONO, fontSize: 14.5, fontWeight: 700,
-                outline: "none", colorScheme: "dark" }} />
-          </div>
-          <Btn kind={program.active ? "solid" : "ghost"} style={{ minHeight: 44, fontSize: 12.5 }}
-            onClick={() => setProgram((pr) => ({ ...pr, active: !pr.active }))}>
-            {program.active ? <><Check size={15} /> Running</> : "Paused"}
-          </Btn>
-        </div>
-        {/* A block has a shape — how long, how far in, how much of it you actually did.
-            The header said none of that, so it was the one card on the screen carrying
-            no information. */}
-        <div style={{ display: "flex", alignItems: "center", gap: 14, marginTop: 15 }}>
-          <Ring value={blockStats.done} max={Math.max(1, blockStats.planned)} size={62} stroke={6} color={C.red}>
-            <span style={{ fontFamily: MONO, fontSize: 14, fontWeight: 700, letterSpacing: "-0.02em" }}>
-              {blockStats.planned ? Math.round((blockStats.done / blockStats.planned) * 100) : 0}
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      {/* THE CALENDAR, and nothing above it. The block's name, start date and
+          doors used to take the top third of this screen every time you opened
+          it; they are behind the button at the end of this row. */}
+      <div style={{ position: "sticky", top: 0, zIndex: 14, margin: "0 -16px",
+        padding: "6px 16px 9px", background: "rgba(6,7,11,0.92)",
+        backdropFilter: "blur(16px)", WebkitBackdropFilter: "blur(16px)",
+        borderBottom: `1px solid ${C.line}` }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 7 }}>
+          <button onClick={() => setDay(addDays(day, -7))} aria-label="Previous week"
+            style={navBtn}><ChevronDown size={14} style={{ transform: "rotate(90deg)" }} /></button>
+          <button onClick={() => setMonthOpen((v) => !v)} aria-label="Show the month"
+            aria-expanded={monthOpen} style={{ flex: 1, minWidth: 0, background: "none",
+            border: "none", padding: 0, cursor: "pointer", color: C.text, display: "inline-flex",
+            alignItems: "center", justifyContent: "center", gap: 6, WebkitTapHighlightColor: "transparent" }}>
+            <span style={{ fontFamily: SANS, fontWeight: 800, fontSize: 13.5, letterSpacing: "-0.01em" }}>
+              {spanLabel}
             </span>
-            <span style={{ fontFamily: MONO, fontSize: 7.5, color: C.faint, fontWeight: 600 }}>%</span>
-          </Ring>
-          <div style={{ display: "flex", flex: 1, minWidth: 0 }}>
-            {[["Week", blockStats.week > 0 ? String(blockStats.week) : "—"],
-              ["Done", String(blockStats.done)],
-              ["Planned", String(blockStats.planned)]].map(([k, v], i) => (
-              <div key={k} style={{ flex: 1, minWidth: 0, paddingLeft: i ? 11 : 0,
-                borderLeft: i ? `1px solid ${C.line}` : "none", marginLeft: i ? 11 : 0 }}>
-                <div style={{ fontFamily: MONO, fontSize: 16, fontWeight: 700, letterSpacing: "-0.02em" }}>{v}</div>
-                <div style={{ ...label2, color: C.faint, marginTop: 3 }}>{k}</div>
-              </div>
-            ))}
-          </div>
-        </div>
-        {/* These were one row with the date range: four links fitted, five did not,
-            and "Build me a block" came out stacked three words tall. The dates get
-            their own line, and the doors get the width. */}
-        <div style={{ fontSize: 11.5, color: C.faint, marginTop: 13 }}>
-          {blockStats.span || "Nothing scheduled yet"}
-        </div>
-        {/* Five identical text links in a row, in which "Reset" — which throws your
-            block away — carried exactly the same weight and colour as "Library".
-            Three ranks instead: the two doors that WRITE a plan read as actions,
-            the two that only browse read as links, and the one that destroys sits
-            apart at the end and looks like the exit it is. */}
-        <div style={{ display: "flex", gap: 8, marginTop: 11, flexWrap: "wrap" }}>
-          <Btn kind="solid" style={{ flex: "1 1 auto", minHeight: 40, fontSize: 12.5 }}
-            onClick={() => setCoachOpen(true)}>Build me a block</Btn>
-          {/* A block you are already running is not a block you want rebuilt. This
-              door asks the questions the prescription actually reads and writes the
-              answer into the plan that is already there. */}
-        </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 14, marginTop: 11 }}>
-          <button onClick={() => setPicking2(true)} style={{ background: "none", border: "none", color: C.muted,
-            fontWeight: 700, fontSize: 11.5, cursor: "pointer", padding: 0 }}>Programmes</button>
-          <button onClick={() => setLibOpen(true)} style={{ background: "none", border: "none", color: C.muted,
-            fontWeight: 700, fontSize: 11.5, cursor: "pointer", padding: 0 }}>
-            Library{library.length ? ` · ${library.length}` : ""}
+            <ChevronDown size={13} style={{ color: C.faint,
+              transform: monthOpen ? "rotate(180deg)" : "none", transition: ".2s" }} />
           </button>
-          <button onClick={() => setResetting(true)} style={{ background: "none", border: "none", color: C.faint,
-            fontWeight: 700, fontSize: 11.5, cursor: "pointer", padding: 0, marginLeft: "auto" }}>Reset…</button>
+          <button onClick={() => setDay(addDays(day, 7))} aria-label="Next week"
+            style={navBtn}><ChevronDown size={14} style={{ transform: "rotate(-90deg)" }} /></button>
         </div>
-      </Card>
+        <WeekStrip day={day} onSel={pickDay} days={days} loggedDays={loggedDays} state={state} />
+        <div style={{ display: "flex", alignItems: "center", gap: 14, marginTop: 8 }}>
+          {day !== todayStr() && (
+            <button onClick={jumpToday} style={{ background: "none", border: "none", color: C.red,
+              fontWeight: 800, fontSize: 11.5, cursor: "pointer", padding: 0 }}>Today</button>
+          )}
+          <button onClick={() => setBlockOpen(true)} aria-label="Block options"
+            style={{ background: "none", border: "none",
+            color: C.muted, fontWeight: 700, fontSize: 11.5, cursor: "pointer", padding: 0,
+            marginLeft: "auto" }}>
+            {program && program.name ? program.name : "Block"} ⌄
+          </button>
+        </div>
+      </div>
+
+      {monthOpen && (
+        <MonthCalendar y={cur.y} m={cur.m} day={day} onSel={(ds) => { pickDay(ds); setMonthOpen(false); }}
+          onShift={shift} program={program} loggedDays={loggedDays} state={state} />
+      )}
 
       {pending && (
         <Card accent={C.blue} style={{ padding: "12px 14px" }}>
@@ -6371,24 +6359,40 @@ function ProgramTab({ state, setState, setTab, setSel, models, focusDay, onFocus
         </Card>
       )}
 
-      <MonthCalendar y={cur.y} m={cur.m} sel={sel} onSel={pickDay} onShift={shift}
-        program={program} loggedDays={loggedDays} state={state} />
-
       <div>
         <SectionHead accent={C.amber} right={
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 13 }}>
-            {sel !== todayStr() && (
-              <button onClick={jumpToday} style={{ background: "none", border: "none", color: C.red,
-                fontWeight: 800, fontSize: 11.5, cursor: "pointer", padding: 0 }}>Today</button>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
+            {/* Training a day and writing it are the same screen now, so this is a
+                switch rather than a journey to another tab. A day you cannot train
+                yet does not offer the choice. */}
+            {past && (
+              <span style={{ display: "inline-flex", gap: 2, background: "rgba(255,255,255,0.04)",
+                border: `1px solid ${C.line}`, borderRadius: R.pill, padding: 2 }}>
+                {[["train", "Train"], ["edit", "Edit"]].map(([k, t]) => (
+                  <button key={k} onClick={() => setEditing(k === "edit")}
+                    aria-pressed={mode === k}
+                    style={{ border: "none", borderRadius: R.pill, padding: "4px 11px", cursor: "pointer",
+                      fontFamily: SANS, fontWeight: 800, fontSize: 11,
+                      background: mode === k ? C.surface2 : "transparent",
+                      color: mode === k ? C.text : C.faint,
+                      WebkitTapHighlightColor: "transparent" }}>{t}</button>
+                ))}
+              </span>
             )}
-            <button onClick={() => setDayOpen(true)} style={{ background: "none", border: "none", color: C.muted,
-              fontWeight: 800, fontSize: 11.5, cursor: "pointer", padding: 0 }}>Edit day</button>
+            <button onClick={() => setDayOpen(true)} aria-label="Day options"
+              style={{ background: "none", border: "none", color: C.faint, fontWeight: 800,
+                fontSize: 15, cursor: "pointer", padding: "0 2px", lineHeight: 1 }}>⋯</button>
           </span>
         }>
           {selDate.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" })}
           {weekNo >= 1 ? ` · week ${weekNo}` : ""}
         </SectionHead>
 
+      {mode === "train" ? (
+        <DayTrainer {...{ state, setState, sel: selLift, setSel, models, addExercise, updateExercise,
+          logSet, updateSet, deleteSet, settings, setSetting, denoms, meetDays, meetName,
+          logDate: day, saveClip, dropClip }} />
+      ) : (<>
         {did.length > 0 && (
           <Card style={{ marginBottom: 12 }}>
             <div style={{ ...label, fontSize: 9.5, marginBottom: 10 }}>What you did</div>
@@ -6438,9 +6442,9 @@ function ProgramTab({ state, setState, setTab, setSel, models, focusDay, onFocus
               const patch = {};
               for (const k of Object.keys(next)) if (next[k] !== d.sl[k]) patch[k] = next[k];
               setSlot(d.sl.id, next);
-              const later = Object.keys((program.days) || {}).filter((x) => x > sel)
+              const later = Object.keys((program.days) || {}).filter((x) => x > day)
                 .filter((x) => (program.days[x] || []).some((y) => y.ex === d.sl.ex)).length;
-              if (later > 0 && Object.keys(patch).length) setSpreadPlan({ date: sel, fromEx: d.sl.ex, patch, n: later });
+              if (later > 0 && Object.keys(patch).length) setSpreadPlan({ date: day, fromEx: d.sl.ex, patch, n: later });
             }}
             onTrack={(t) => setSlot(d.sl.id, { ...d.sl, role: t.role }, t)}
             onDelete={() => writeSlots(slots.filter((x) => x.id !== d.sl.id))}
@@ -6456,11 +6460,13 @@ function ProgramTab({ state, setState, setTab, setSel, models, focusDay, onFocus
         <Btn kind="solid" style={{ width: "100%", marginTop: 10 }} onClick={() => setPicking({ mode: "add" })}>
           <Plus size={16} /> Add movement
         </Btn>
-        {weekCount > 0 && (
-          <Btn kind="ghost" style={{ width: "100%", marginTop: 9, fontSize: 13 }} onClick={() => setCloning(true)}>
-            Copy this week into next week
-          </Btn>
+        {/* A day you have written is a day you can go and train, without
+            hunting for the way back. */}
+        {past && (
+          <Btn kind="ghost" style={{ width: "100%", marginTop: 9, fontSize: 13 }}
+            onClick={() => setEditing(false)}>Done — train this day</Btn>
         )}
+      </>)}
       </div>
 
       <ExercisePicker open={!!picking} onClose={() => setPicking(null)} existing={Object.keys(state.exercises)}
@@ -6472,13 +6478,13 @@ function ProgramTab({ state, setState, setTab, setSel, models, focusDay, onFocus
           else addSlot(name);
         }} />
       <CloneSheet open={cloning} onClose={() => setCloning(false)} fromLabel={"week " + weekNo}
-        onClone={(rule) => { cloneWeek(rule); setSelDate(addDays(sel, 7)); }} />
+        onClone={(rule) => { cloneWeek(rule); setDay(addDays(day, 7)); }} />
       <CoachSheet open={coachOpen} onClose={() => setCoachOpen(false)} state={state} models={models}
         unit={(state.settings || {}).unit}
         onGenerate={(tpl, opts) => {
           applyDays({ ...days, ...generateProgram(tpl, opts) }, `Built ${tpl.name}`);
           setProgram((pr) => ({ ...pr, name: tpl.name, startDate: opts.startDate, active: true }));
-          setSelDate(opts.startDate);
+          setDay(opts.startDate);
           const d = dayStart(opts.startDate);
           setCur({ y: d.getFullYear(), m: d.getMonth() });
         }} />
@@ -6491,14 +6497,14 @@ function ProgramTab({ state, setState, setTab, setSel, models, focusDay, onFocus
           applyDays({ ...days, ...built }, `Added ${tpl.name}`);
           setProgram((pr) => ({ ...pr, name: pr.name === "My program" ? tpl.name : pr.name,
             startDate: opts.startDate, active: true }));
-          setSelDate(opts.startDate);
+          setDay(opts.startDate);
           const d = dayStart(opts.startDate);
           setCur({ y: d.getFullYear(), m: d.getMonth() });
         }} />
 
-      <DaySheet open={dayOpen} onClose={() => setDayOpen(false)} dateStr={sel} days={days}
+      <DaySheet open={dayOpen} onClose={() => setDayOpen(false)} dateStr={day} days={days}
         onArm={arm} onShift={shiftBlock}
-        onClear={() => applyDays(dropDay(days, sel), "Cleared " + niceDay(sel))} />
+        onClear={() => applyDays(dropDay(days, day), "Cleared " + niceDay(day))} />
       <ConflictSheet open={!!conflict} onClose={() => setConflict(null)} conflict={conflict} days={days}
         onResolve={(mode) => runOp(conflict.kind, conflict.from, conflict.to, mode)} />
 
@@ -6527,7 +6533,7 @@ function ProgramTab({ state, setState, setTab, setSel, models, focusDay, onFocus
           const built = archiveToDays(entry, start);
           applyDays({ ...days, ...built }, `Loaded ${entry.name}`);
           setProgram((pr) => ({ ...pr, name: entry.name, startDate: start, active: true }));
-          setSelDate(start);
+          setDay(start);
           const d = dayStart(start);
           setCur({ y: d.getFullYear(), m: d.getMonth() });
         }}
@@ -6535,10 +6541,19 @@ function ProgramTab({ state, setState, setTab, setSel, models, focusDay, onFocus
           ? { ...x, name: (nm || "").trim() || x.name } : x))}
         onDelete={(id) => setLibrary((l) => l.filter((x) => x.id !== id))} />
 
+      <BlockSheet open={blockOpen} onClose={() => setBlockOpen(false)} program={program}
+        setProgram={setProgram} stats={blockStats} libraryCount={library.length}
+        weekLabel={"week " + weekNo} hasWeek={weekCount > 0}
+        onCoach={() => { setBlockOpen(false); setCoachOpen(true); }}
+        onProgrammes={() => { setBlockOpen(false); setPicking2(true); }}
+        onLibrary={() => { setBlockOpen(false); setLibOpen(true); }}
+        onClone={() => { setBlockOpen(false); setCloning(true); }}
+        onReset={() => { setBlockOpen(false); setResetting(true); }} />
+
       <ResetSheet open={resetting} onClose={() => setResetting(false)} weekLabel={"week " + weekNo}
         hasBlock={Object.keys(days).length > 0} onSaveFirst={() => { setResetting(false); setLibOpen(true); }}
-        onClearWeek={() => setProgram((pr) => { const nd = { ...(pr.days || {}) }; for (const d of weekDates(sel)) delete nd[d]; return { ...pr, days: nd }; })}
-        onTrimAfter={() => setProgram((pr) => { const nd = {}; const cut = addDays(weekStartOf(sel), 7);
+        onClearWeek={() => setProgram((pr) => { const nd = { ...(pr.days || {}) }; for (const d of weekDates(day)) delete nd[d]; return { ...pr, days: nd }; })}
+        onTrimAfter={() => setProgram((pr) => { const nd = {}; const cut = addDays(weekStartOf(day), 7);
           for (const k of Object.keys(pr.days || {})) if (k < cut) nd[k] = pr.days[k]; return { ...pr, days: nd }; })}
         onStartOver={() => setProgram(newProgram())} />
     </div>
@@ -6724,7 +6739,7 @@ function TickLogger({ sel, slot, state, hue, done, onToggle, onPick }) {
     </Card>
   );
 }
-function TimedLogger({ state, sel, logSet, logDate, setLogDate, unit, slot }) {
+function TimedLogger({ state, sel, logSet, logDate, unit, slot }) {
   const [secs, setSecs] = useState(slot ? slot.reps : 45);
   const [wt, setWt] = useState("");
   const [done, setDone] = useState(false);
@@ -6776,7 +6791,6 @@ function TimedLogger({ state, sel, logSet, logDate, setLogDate, unit, slot }) {
       </div>
       <div style={{ marginTop: 12 }}>
         <div style={{ fontSize: 11, color: C.muted, marginBottom: 6, fontWeight: 700 }}>Date</div>
-        <DateField value={logDate} onChange={setLogDate} />
       </div>
       <Btn kind="primary" onClick={log} style={{ width: "100%", marginTop: 14 }}>
         {done ? <><Check size={17} /> Logged</> : `Log ${fmtDur(secs)}`}
@@ -6786,7 +6800,153 @@ function TimedLogger({ state, sel, logSet, logDate, setLogDate, unit, slot }) {
 }
 
 /* =============================== TRAIN TAB =============================== */
-function TrainTab({ state, setState, sel, setSel, models, addExercise, updateExercise, logSet, updateSet, deleteSet, settings, setSetting, denoms, meetDays, meetName, setTab, openDayTools, saveClip, dropClip }) {
+/* HOW A DAY READS, in one place. Behind today the calendar is a record; ahead of
+   it, a plan. The week strip and the month grid are two sizes of the same thing,
+   so they ask the same function what a day looks like rather than each carrying
+   their own idea of it. */
+function dayMark(ds, days, loggedDays, state) {
+  const today = todayStr();
+  const slots = (days || {})[ds] || [];
+  const planned = slots.length;
+  const did = (loggedDays || {})[ds] || 0;
+  const kind = did && planned ? "done" : did ? "extra"
+    : planned ? (ds < today ? "missed" : "ahead") : "rest";
+  const marks = kind === "extra" ? [{ hue: C.good, fill: true }]
+    : kind === "rest" ? []
+    : slots.slice(0, 3).map((sl) => ({ hue: hueFor(sl.ex, state),
+        fill: kind !== "missed", dim: kind === "ahead" }));
+  const said = kind === "done" ? `${planned} planned, trained`
+    : kind === "extra" ? `trained, ${did} logged`
+    : kind === "missed" ? `${planned} planned, not trained`
+    : kind === "ahead" ? `${planned} planned` : "nothing planned";
+  return { kind, marks, said, planned, did };
+}
+function DayMarks({ marks, lit, size = 5 }) {
+  return (
+    <span style={{ display: "flex", gap: 2, height: size, alignItems: "center", justifyContent: "center" }}>
+      {marks.map((mk, k) => (
+        <span key={k} style={{ width: size, height: size, borderRadius: 99, boxSizing: "border-box",
+          background: mk.fill ? (lit ? "#fff" : mk.hue) : "transparent",
+          border: mk.fill ? "none" : `1px solid ${lit ? "rgba(255,255,255,0.8)" : tint(mk.hue, 0.7)}`,
+          opacity: mk.dim ? 0.5 : 1 }} />
+      ))}
+    </span>
+  );
+}
+
+/* THE WEEK, as seven thumb-sized days. A month grid costs half a phone screen
+   and you are almost always within a few days of now, so the strip is what you
+   get and the grid is one tap behind it. */
+function WeekStrip({ day, onSel, days, loggedDays, state }) {
+  const week = weekDates(day);
+  const today = todayStr();
+  return (
+    <div style={{ display: "flex", gap: 4 }}>
+      {week.map((ds, i) => {
+        const m = dayMark(ds, days, loggedDays, state);
+        const isSel = ds === day, isToday = ds === today;
+        const d = dayStart(ds);
+        return (
+          <button key={ds} data-date={ds} onClick={() => onSel(ds)}
+            aria-current={isToday ? "date" : undefined}
+            aria-label={d.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }) + ", " + m.said}
+            style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", alignItems: "center",
+              gap: 3, padding: "6px 0 5px", borderRadius: 11, cursor: "pointer",
+              border: isToday && !isSel ? `1px solid ${C.red}`
+                : isSel ? "1px solid transparent"
+                : m.kind === "missed" ? "1px dashed rgba(255,255,255,0.17)"
+                : "1px solid rgba(255,255,255,0.05)",
+              background: isSel ? G.red : (m.did ? "rgba(255,255,255,0.07)" : "transparent"),
+              color: isSel ? "#fff" : m.kind === "rest" ? C.faint : m.kind === "missed" ? C.muted : C.text,
+              WebkitTapHighlightColor: "transparent", transition: "background .12s ease" }}>
+            <span style={{ fontFamily: MONO, fontSize: 8.5, fontWeight: 700, letterSpacing: "0.06em",
+              color: isSel ? "rgba(255,255,255,0.75)" : C.faint }}>{DOW[i]}</span>
+            <span style={{ fontFamily: MONO, fontSize: 15, fontWeight: isSel ? 700 : 600,
+              letterSpacing: "-0.02em" }}>{d.getDate()}</span>
+            <DayMarks marks={m.marks} lit={isSel} size={4.5} />
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/* Everything about the BLOCK rather than about today: what it is called, when it
+   starts, how far through it you are, and the four doors that write or wipe it.
+   None of it is wanted while you are training, and all of it used to sit above
+   the calendar taking the top third of the screen. */
+function BlockSheet({ open, onClose, program, setProgram, stats, libraryCount,
+                      onCoach, onProgrammes, onLibrary, onClone, onReset, weekLabel, hasWeek }) {
+  if (!open) return null;
+  const link = (t, onClick, col) => (
+    <button onClick={onClick} style={{ background: "none", border: "none", color: col || C.muted,
+      fontWeight: 700, fontSize: 12.5, cursor: "pointer", padding: "11px 0", textAlign: "left",
+      width: "100%", borderBottom: `1px solid ${C.line}`, WebkitTapHighlightColor: "transparent" }}>{t}</button>
+  );
+  return (
+    <Sheet open={open} onClose={onClose} title="This block">
+      {program ? (
+        <>
+          <input value={program.name} onChange={(e) => setProgram((pr) => ({ ...pr, name: e.target.value }))}
+            aria-label="Block name"
+            style={{ width: "100%", boxSizing: "border-box", background: "none", border: "none", outline: "none",
+              color: C.text, fontFamily: SANS, fontWeight: 800, fontSize: 20, letterSpacing: "-0.02em", padding: 0 }} />
+          <div style={{ display: "flex", gap: 12, marginTop: 13, flexWrap: "wrap", alignItems: "flex-end" }}>
+            <div style={{ flex: "1 1 150px" }}>
+              <div style={{ fontSize: 10.5, color: C.muted, marginBottom: 6, fontWeight: 700 }}>Block starts</div>
+              <input type="date" value={program.startDate}
+                onChange={(e) => setProgram((pr) => ({ ...pr, startDate: e.target.value || todayStr() }))}
+                style={{ width: "100%", boxSizing: "border-box", background: "rgba(0,0,0,0.35)",
+                  border: `1px solid ${C.line}`, borderRadius: R.input, padding: "0 13px", height: 44,
+                  color: C.text, fontFamily: MONO, fontSize: 14.5, fontWeight: 700, outline: "none",
+                  colorScheme: "dark" }} />
+            </div>
+            <Btn kind={program.active ? "solid" : "ghost"} style={{ minHeight: 44, fontSize: 12.5 }}
+              onClick={() => setProgram((pr) => ({ ...pr, active: !pr.active }))}>
+              {program.active ? <><Check size={15} /> Running</> : "Paused"}
+            </Btn>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 14, margin: "16px 0 4px" }}>
+            <Ring value={stats.done} max={Math.max(1, stats.planned)} size={58} stroke={6} color={C.red}>
+              <span style={{ fontFamily: MONO, fontSize: 13, fontWeight: 700, letterSpacing: "-0.02em" }}>
+                {stats.planned ? Math.round((stats.done / stats.planned) * 100) : 0}
+              </span>
+              <span style={{ fontFamily: MONO, fontSize: 7.5, color: C.faint, fontWeight: 600 }}>%</span>
+            </Ring>
+            <div style={{ display: "flex", flex: 1, minWidth: 0 }}>
+              {[["Week", stats.week > 0 ? String(stats.week) : "—"],
+                ["Done", String(stats.done)],
+                ["Planned", String(stats.planned)]].map(([k, v], i) => (
+                <div key={k} style={{ flex: 1, minWidth: 0, paddingLeft: i ? 11 : 0,
+                  borderLeft: i ? `1px solid ${C.line}` : "none", marginLeft: i ? 11 : 0 }}>
+                  <div style={{ fontFamily: MONO, fontSize: 16, fontWeight: 700, letterSpacing: "-0.02em" }}>{v}</div>
+                  <div style={{ ...label2, color: C.faint, marginTop: 3 }}>{k}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div style={{ fontSize: 11.5, color: C.faint, marginBottom: 14 }}>
+            {stats.span || "Nothing scheduled yet"}
+          </div>
+        </>
+      ) : (
+        <div style={{ fontSize: 13, color: C.muted, lineHeight: 1.6, marginBottom: 16 }}>
+          No block yet. You do not need one — add movements to any day and train them.
+          A block just means the days are written before you get there.
+        </div>
+      )}
+      <Btn kind="primary" style={{ width: "100%", minHeight: 46 }} onClick={onCoach}>Build me a block</Btn>
+      {link(`Choose from ${PROGRAMS.length} programmes`, onProgrammes)}
+      {link(`Saved blocks${libraryCount ? ` · ${libraryCount}` : ""}`, onLibrary)}
+      {hasWeek && link(`Copy ${weekLabel} into next week`, onClone)}
+      {program && link("Reset…", onReset, C.faint)}
+    </Sheet>
+  );
+}
+
+/* ONE DAY, BEING TRAINED. The calendar above it owns which day that is; this
+   owns everything that happens inside it. */
+function DayTrainer({ state, setState, sel, setSel, models, addExercise, updateExercise, logSet, updateSet, deleteSet, settings, setSetting, denoms, meetDays, meetName, logDate, saveClip, dropClip }) {
   const { unit, round, bar } = settings;
   // A programmed slot carries its own intensity language, so the tab's mode is an
   // override on top of the global setting rather than the setting itself: the top
@@ -6814,7 +6974,9 @@ function TrainTab({ state, setState, sel, setSel, models, addExercise, updateExe
   // next movement, because it is a result, not a toast.
   const [failNote, setFailNote] = useState(null);
   const [filming, setFilming] = useState(null);
-  const [logDate, setLogDate] = useState(todayStr());
+  // Which day this is, and who owns it: the calendar above. Train used to carry
+  // its own date picker, which is how you ended up with two places to say what
+  // day it was and one of them not on the screen you were looking at.
 
   const model = (sel && models[sel]) ? models[sel] : { e1rm: null, points: [], count: 0 };
   // The lift you are training owns this screen's accent, so Train looks different for
@@ -6854,7 +7016,6 @@ function TrainTab({ state, setState, sel, setSel, models, addExercise, updateExe
   const tickSel = !!sel && isTickOnly(sel, state);
   const setTick = (name, on) => setState((st) => withTick(st, logDate, name, on));
   const timedSlot = sessionSlots.find((x) => x.ex === sel && slotTimed(x)) || null;
-  const progWeek = state.program ? "Week " + weekNoFor(state.program, logDate) : null;
   // How many sets a slot actually asks for: a top set plus its back-offs, or just the
   // straight sets across. Progress is counted against that total rather than against
   // "has anything been logged", so a 5×5 reads 2/5 after two sets instead of done.
@@ -7119,7 +7280,6 @@ function TrainTab({ state, setState, sel, setSel, models, addExercise, updateExe
   // The plan usually has the target right, so it stays folded away until it doesn't.
   const [targetOpen, setTargetOpen] = useState(false);
   const [bwEntry, setBwEntry] = useState("");
-  const [dateOpen, setDateOpen] = useState(false);
   const [lastOpen, setLastOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [dayOpen, setDayOpen] = useState(false);
@@ -7128,7 +7288,6 @@ function TrainTab({ state, setState, sel, setSel, models, addExercise, updateExe
   // Everything logged on the day being viewed, which is what a recap is about.
   const recapSession = useMemo(() => sessionForDay(state, models, logDate), [state.exercises, models, logDate]);
   const recapReady = !!recapSession;
-  const backdated = logDate !== todayStr();
   const dayDone = !!((state.done || {})[logDate]);
   const markDone = () => setState((st) => ({ ...st, done: { ...(st.done || {}), [logDate]: Date.now() } }));
   // How much of what the day asked for actually happened. Reported, never scored.
@@ -7499,7 +7658,7 @@ function TrainTab({ state, setState, sel, setSel, models, addExercise, updateExe
      about; it now drops into the session list at the position of the movement
      you are actually on, so the list IS the screen and nothing toggles. */
   const logger =
-        timedSel ? <TimedLogger {...{ state, sel, logSet, logDate, setLogDate, unit, slot: timedSlot }} />
+        timedSel ? <TimedLogger {...{ state, sel, logSet, logDate, unit, slot: timedSlot }} />
           : tickSel ? <TickLogger sel={sel} slot={activeSlot} state={state} hue={selHue}
               done={tickedOn(state, logDate, sel)} onToggle={(on) => setTick(sel, on)}
               onPick={() => setPickingLift(true)} />
@@ -8063,7 +8222,7 @@ function TrainTab({ state, setState, sel, setSel, models, addExercise, updateExe
     return (
       <Card accent={C.amber}>
         <SectionHead accent={C.amber} sub="Tap a movement to start it — IRONSET creates the lift and calibrates from your first set.">
-          {progWeek ? progWeek + " · " + dayKeyFor(logDate) : "Today's session"}
+          This session
         </SectionHead>
         <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
           {decorateSlots(sessionSlots).map((d) => (
@@ -8106,38 +8265,11 @@ function TrainTab({ state, setState, sel, setSel, models, addExercise, updateExe
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      {/* THE DAY — one strip you thumb along, instead of a card the size of a hand.
-          Dots carry the progress, so the session reads without being read. */}
-      <div style={{ position: "sticky", top: 0, zIndex: 12, paddingTop: 4,
-        background: "rgba(6,7,11,0.86)", backdropFilter: "blur(16px)", WebkitBackdropFilter: "blur(16px)",
-        margin: "0 -16px", padding: "6px 16px 0" }}>
-        <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between",
-          gap: 10, marginBottom: 8 }}>
-          {/* The day you are logging to was a caption; it is now the control, because
-              "this was last Tuesday, not today" is a thing people need to say and
-              there was no way to say it outside the timed logger. */}
-          <button onClick={() => setDateOpen((v) => !v)} style={{ background: "none", border: "none",
-            padding: 0, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 6,
-            WebkitTapHighlightColor: "transparent" }}>
-            <span style={{ ...label, fontSize: 9.5, color: backdated ? C.gold : C.muted }}>
-              {backdated ? dayStart(logDate).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })
-                : sessionSlots.length ? (progWeek ? progWeek + " · " + dayKeyFor(logDate) : "Today") : "Training"}
-            </span>
-            <ChevronDown size={11} style={{ color: backdated ? C.gold : C.faint,
-              transform: dateOpen ? "rotate(180deg)" : "none", transition: ".2s" }} />
-          </button>
-          {sessionSlots.length > 0 && (
-            <button onClick={() => openDayTools && openDayTools(logDate)} style={{ background: "none",
-              border: "none", color: C.faint, fontWeight: 800, fontSize: 11, cursor: "pointer",
-              padding: 0, marginLeft: "auto", WebkitTapHighlightColor: "transparent" }}>Edit day</button>
-          )}
-        </div>
-        {/* A bare "3 left" pill floating between two scraps of text named a number
-            without saying what it was a number of, and left a hole in the middle of
-            the screen. The same fact reads better as a bar: what is behind you, what
-            is not, and one tap to the whole session. */}
-        {sessionSlots.length > 0 && (
-          <div style={{ width: "100%", display: "flex", alignItems: "center", gap: 10, padding: "0 0 9px" }}>
+      {/* What is behind you and what is not. The day itself, and the date picker
+          that used to sit here, belong to the calendar above. */}
+      {sessionSlots.length > 0 && (
+        <div>
+          <div style={{ width: "100%", display: "flex", alignItems: "center", gap: 10, padding: "0 0 2px" }}>
             <span style={{ flex: 1, minWidth: 0, height: 3, borderRadius: 2,
               background: "rgba(255,255,255,0.08)", overflow: "hidden" }}>
               <span style={{ display: "block", height: "100%", borderRadius: 2,
@@ -8150,20 +8282,8 @@ function TrainTab({ state, setState, sel, setSel, models, addExercise, updateExe
                 : `${dayProgress.done}/${dayProgress.total} ${sessionSlots.some((sl) => isTickOnly(sl.ex, state)) ? "DONE" : "SETS"}`}
             </span>
           </div>
-        )}
-        {dateOpen && (
-          <div style={{ display: "flex", gap: 7, alignItems: "center", flexWrap: "wrap", marginBottom: 9 }}>
-            <Chip sm active={!backdated} onClick={() => { setLogDate(todayStr()); setDateOpen(false); }}>Today</Chip>
-            <Chip sm active={logDate === addDays(todayStr(), -1)}
-              onClick={() => { setLogDate(addDays(todayStr(), -1)); setDateOpen(false); }}>Yesterday</Chip>
-            <input type="date" value={logDate} max={todayStr()}
-              onChange={(e) => setLogDate(e.target.value || todayStr())}
-              style={{ flex: "1 1 140px", minWidth: 0, background: "rgba(0,0,0,0.35)", border: `1px solid ${C.line}`,
-                borderRadius: R.input, padding: "0 11px", height: 38, color: C.text, fontFamily: MONO,
-                fontSize: 13, fontWeight: 700, outline: "none", colorScheme: "dark" }} />
-          </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {spread && (
         <Card accent={C.blue} style={{ padding: "13px 15px" }}>
@@ -8192,16 +8312,6 @@ function TrainTab({ state, setState, sel, setSel, models, addExercise, updateExe
             Reps, sets and effort stay as each week has them — that is the block doing its job.
           </div>
         </Card>
-      )}
-
-      {backdated && (
-        <Callout tone="warn">
-          Logging to {dayStart(logDate).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" })}, not today.
-          <button onClick={() => setLogDate(todayStr())} style={{ background: "none", border: "none",
-            color: C.gold, fontWeight: 800, fontSize: 11.5, cursor: "pointer", padding: "0 0 0 8px" }}>
-            Back to today
-          </button>
-        </Callout>
       )}
 
       {meetDays != null && meetDays >= 0 && meetDays <= 21 && (

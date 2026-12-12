@@ -1,6 +1,6 @@
 /* The Plan editor after it stopped being eight ungrouped controls in
    dependency-inverted order, and the two model fields nothing ever showed. */
-import { open } from './harness.mjs';
+import { open, toEdit } from './harness.mjs';
 let F = 0;
 const say = (b, m) => { if (!b) F++; console.log((b ? 'PASS ' : 'FAIL ') + m); };
 const body = (p) => p.evaluate(() => document.body.innerText);
@@ -28,7 +28,7 @@ const SEED = new Function(`
   }));`);
 
 const { b, p, errs } = await open(SEED);
-await go(p, 'Plan');
+await toEdit(p);
 
 // The collapsed line already carries the note.
 say(/Tempo 3-1-1/.test(await body(p)), 'the plan summary shows the note');

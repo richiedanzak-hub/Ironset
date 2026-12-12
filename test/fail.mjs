@@ -1,6 +1,6 @@
 /* The to-failure path, end to end: one name on every screen, and a set to
    failure that actually tells you what it was worth. */
-import { open } from './harness.mjs';
+import { open, toEdit, openMonth } from './harness.mjs';
 const ok = (b, ...m) => (b ? 'PASS' : 'FAIL') + ' ' + m.join(' ');
 const body = (p) => p.evaluate(() => document.body.innerText);
 const SEED = (priorReps) => new Function(`
@@ -50,12 +50,12 @@ const say = (b, m) => { if (!b) F++; console.log(ok(b, m)); };
   const btn = await p.evaluate(() => { const x = [...document.querySelectorAll('button')]
     .find((y) => /^Log /.test(y.textContent.trim())); return x ? x.textContent.trim() : null; });
   say(/reps? to failure$/.test(btn || ''), 'log button: "' + btn + '"');
-  await p.getByRole('button', { name: 'Plan' }).first().click();
-  await p.waitForTimeout(600);
+  await toEdit(p);
   const plan = await body(p);
   say(/last to failure/i.test(plan), 'plan summary: "last to failure"');
   say(!/AMRAP/.test(plan) && !/AMRAP/.test(train), 'the word AMRAP appears nowhere');
-  // Day +2 is amrap:"all"
+  // Day +2 is amrap:"all" — it may be in next week, so use the month grid.
+  await openMonth(p);
   await p.evaluate(() => { const d = new Date(); d.setDate(d.getDate()+2);
     const ds = d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
     const el = document.querySelector(`[data-date="${ds}"]`); if (el) el.click(); });

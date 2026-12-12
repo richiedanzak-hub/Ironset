@@ -3078,7 +3078,12 @@ function App() {
   const [state, setState] = useState(loadState);
   // Where the app opens. The dashboard is a reasonable guess and the wrong one
   // for anybody who reads it after training rather than before.
-  const [tab, setTab] = useState(() => (loadState().settings || {}).homeTab || "dash");
+  // A training app opens on the day you are training. The dashboard is a thing
+  // you read after, and it is one tap away.
+  const [tab, setTab] = useState(() => {
+    const h = (loadState().settings || {}).homeTab;
+    return h === "dash" ? "dash" : "train";
+  });
   const [custom, setCustom] = useState(false);
   // Noticing you can't train today happens on Train, not Plan. This carries that
   // one intent across: open Plan on that date with the day's tools already up.
@@ -3086,10 +3091,6 @@ function App() {
   // Which door onboarding went through, so Plan can open on the right thing
   // rather than leaving someone on an empty calendar they did not ask for.
   const [planDoor, setPlanDoor] = useState(null);
-  const openDayTools = dateStr => {
-    setFocusDay(dateStr);
-    setTab("plan");
-  };
   const [sel, setSel] = useState(null);
   const [showSettings, setShowSettings] = useState(false);
   // A new build has been cached underneath us. Never swap it in mid-set — offer it.
@@ -3499,10 +3500,6 @@ function App() {
   }, {
     id: "train",
     label: "Train",
-    icon: Activity
-  }, {
-    id: "plan",
-    label: "Plan",
     icon: Calendar
   }, {
     id: "history",
@@ -3646,8 +3643,8 @@ function App() {
   }), tab === "train" && /*#__PURE__*/React.createElement(TrainTab, {
     state,
     setState,
-    sel,
     setSel,
+    sel,
     models,
     addExercise,
     updateExercise,
@@ -3659,16 +3656,8 @@ function App() {
     denoms,
     meetDays,
     meetName,
-    setTab,
-    openDayTools,
     saveClip,
-    dropClip
-  }), tab === "plan" && /*#__PURE__*/React.createElement(ProgramTab, {
-    state,
-    setState,
-    setTab,
-    setSel,
-    models,
+    dropClip,
     focusDay,
     onFocusDone: () => setFocusDay(null),
     openDoor: planDoor,
@@ -3764,10 +3753,8 @@ function App() {
   }), !state.settings.onboarded && /*#__PURE__*/React.createElement(Onboarding, {
     unit: state.settings.unit,
     onDone: (patch, seeds, door) => {
-      if (door === "train") setTab("train");else {
-        setTab("plan");
-        setPlanDoor(door);
-      }
+      setTab("train");
+      if (door !== "train") setPlanDoor(door);
       setState(s => {
         const exercises = {
           ...s.exercises
@@ -7020,21 +7007,18 @@ function CustomizeSheet({
   }, "Back to picking them for me"), rule, /*#__PURE__*/React.createElement("div", {
     style: head
   }, "Open the app on"), /*#__PURE__*/React.createElement(Segmented, {
-    value: S.homeTab || "dash",
+    value: S.homeTab === "dash" ? "dash" : "train",
     onChange: v => set("homeTab", v),
     options: [{
-      value: "dash",
-      label: "Dashboard"
-    }, {
       value: "train",
       label: "Train"
     }, {
-      value: "plan",
-      label: "Plan"
+      value: "dash",
+      label: "Dashboard"
     }]
   }), /*#__PURE__*/React.createElement("div", {
     style: note
-  }, "Where you land when you open IRONSET. Straight to Train if the dashboard is something you read afterwards rather than before."));
+  }, "Where you land when you open IRONSET. Train is the calendar and the day you are on; the dashboard is what you read afterwards rather than before."));
 }
 function DashboardTab({
   state,
@@ -10808,19 +10792,37 @@ function ProgramPicker({
     }
   }, clash > 0 ? "Add, replacing those days" : "Add to my calendar"))));
 }
-function ProgramTab({
+
+/* THE ONE SCREEN. Planning and training were two tabs that described the same
+   thing — a day, and what is on it — so moving between "what am I doing" and
+   "doing it" meant leaving the screen. One calendar now, one day under it, and
+   the day is either being trained or being written depending on which is
+   useful; neither needs a tab of its own. */
+function TrainTab({
   state,
   setState,
-  setTab,
   setSel,
+  sel: selLift,
   models,
+  addExercise,
+  updateExercise,
+  logSet,
+  updateSet,
+  deleteSet,
+  settings,
+  setSetting,
+  denoms,
+  meetDays,
+  meetName,
+  saveClip,
+  dropClip,
   focusDay,
   onFocusDone,
   openDoor,
   onDoorDone
 }) {
   const program = state.program || null;
-  const [sel, setSelDate] = useState(todayStr());
+  const [day, setDay] = useState(todayStr());
   const [cur, setCur] = useState(() => {
     const d = new Date();
     return {
@@ -10841,10 +10843,16 @@ function ProgramTab({
   // The days map as it was before the last operation. Undo is one assignment back,
   // which is the whole reason these operations return a new map instead of mutating.
   const [undo, setUndo] = useState(null);
-  const setProgram = fn => setState(s => ({
-    ...s,
-    program: typeof fn === "function" ? fn(s.program) : fn
-  }));
+  /* Adding a movement to a Tuesday should not first require you to decide you are
+     "on a programme". There is no empty-state wall any more, so the block gets
+     created the moment something is written into it and never before. */
+  const setProgram = fn => setState(s => {
+    const base = s.program || newProgram();
+    return {
+      ...s,
+      program: typeof fn === "function" ? fn(base) : fn
+    };
+  });
   /* The same carry-forward Train has. Editing a block in Plan is if anything MORE
      likely to be a block-level decision than editing it in the gym, so having the
      offer in only one of the two places was the wrong half. */
@@ -10911,7 +10919,7 @@ function ProgramTab({
   // Arriving from Train's "Can't train this?" lands on that date with the tools open.
   useEffect(() => {
     if (!focusDay) return;
-    setSelDate(focusDay);
+    setDay(focusDay);
     const d = dayStart(focusDay);
     setCur({
       y: d.getFullYear(),
@@ -10937,76 +10945,36 @@ function ProgramTab({
     for (const k of Object.keys(state.ticks || {})) for (const on of Object.values(state.ticks[k] || {})) if (on) m[k] = (m[k] || 0) + 1;
     return m;
   }, [state.exercises, state.ticks]);
-  if (!program) {
-    return /*#__PURE__*/React.createElement("div", {
-      style: {
-        display: "flex",
-        flexDirection: "column",
-        gap: 14
-      }
-    }, /*#__PURE__*/React.createElement(Card, {
-      style: {
-        textAlign: "center",
-        padding: "30px 20px"
-      }
-    }, /*#__PURE__*/React.createElement("div", {
-      style: {
-        fontFamily: DISPLAY,
-        fontWeight: 700,
-        fontSize: 24,
-        letterSpacing: "0.04em"
-      }
-    }, "BUILD A PROGRAM"), /*#__PURE__*/React.createElement("div", {
-      style: {
-        fontSize: 13.5,
-        color: C.muted,
-        marginTop: 10,
-        lineHeight: 1.6
-      }
-    }, "Lay your sessions out on the calendar \u2014 main work, variations, accessories \u2014 and Train opens each day already loaded. Every load still comes from your own estimator; the program only decides what you\u2019re doing, never how heavy."), /*#__PURE__*/React.createElement(Btn, {
-      kind: "primary",
-      style: {
-        width: "100%",
-        marginTop: 20
-      },
-      onClick: () => {
-        setProgram(newProgram());
-        setCoachOpen(true);
-      }
-    }, "Build me a block"), /*#__PURE__*/React.createElement(Btn, {
-      kind: "ghost",
-      style: {
-        width: "100%",
-        marginTop: 9
-      },
-      onClick: () => {
-        setProgram(newProgram());
-        setPicking2(true);
-      }
-    }, "Choose from ", PROGRAMS.length, " programmes"), /*#__PURE__*/React.createElement(Btn, {
-      kind: "ghost",
-      style: {
-        width: "100%",
-        marginTop: 9
-      },
-      onClick: () => setProgram(newProgram())
-    }, "Build my own")), /*#__PURE__*/React.createElement("div", {
-      style: {
-        fontSize: 11.5,
-        color: C.faint,
-        textAlign: "center",
-        lineHeight: 1.6
-      }
-    }, "Nothing here is required. Skip it and the app works exactly as it does now."));
-  }
-  const days = program.days || {};
-  const slots = days[sel] || [];
-  const did = loggedOn(state, sel);
-  const selDate = dayStart(sel);
-  const weekNo = weekNoFor(program, sel);
-  const thisWeek = weekDates(sel);
+  const days = program && program.days || {};
+  /* Which of the two things you are doing to this day. Behind today you are
+     training it; ahead of today there is nothing to train yet, so you are
+     writing it. Either can be asked for by hand — backdating a session, or
+     looking at what Thursday says — but neither needs choosing most of the time. */
+  const past = day <= todayStr();
+  const [editing, setEditing] = useState(false);
+  const [monthOpen, setMonthOpen] = useState(false);
+  const [blockOpen, setBlockOpen] = useState(false);
+  useEffect(() => {
+    setEditing(false);
+  }, [day]);
+  // Opening the month grid should land on the month you are in, not the month you
+  // last happened to leave it on.
+  useEffect(() => {
+    const d = dayStart(day);
+    setCur({
+      y: d.getFullYear(),
+      m: d.getMonth()
+    });
+  }, [day]);
+  const mode = !past || editing ? "edit" : "train";
+  const slots = days[day] || [];
+  const did = loggedOn(state, day);
+  const selDate = dayStart(day);
+  // Week N of a block only means anything when there is a block.
+  const weekNo = program ? weekNoFor(program, day) : 0;
+  const thisWeek = weekDates(day);
   const weekCount = thisWeek.reduce((a, d) => a + (days[d] || []).length, 0);
-  const isPast = sel < todayStr();
+  const isPast = day < todayStr();
   const writeDay = (dateStr, next) => setProgram(pr => {
     const nd = {
       ...(pr.days || {})
@@ -11017,7 +10985,7 @@ function ProgramTab({
       days: nd
     };
   });
-  const writeSlots = next => writeDay(sel, next);
+  const writeSlots = next => writeDay(day, next);
   const addSlot = name => writeSlots([...slots, newSlot(name)]);
   const moveSlot = (i, d) => {
     const j = i + d;
@@ -11106,7 +11074,7 @@ function ProgramTab({
       };
       return base;
     };
-    for (const d of weekDates(sel)) {
+    for (const d of weekDates(day)) {
       const src = (pr.days || {})[d] || [];
       if (src.length) nd[addDays(d, 7)] = src.map(bump);
     }
@@ -11127,7 +11095,7 @@ function ProgramTab({
     setDayOpen(false);
     setPending({
       kind,
-      from: sel
+      from: day
     });
   };
   // Arming from a slot card, which lives below the calendar — so the calendar it
@@ -11136,7 +11104,7 @@ function ProgramTab({
     setDayOpen(false);
     setPending({
       kind: "slot",
-      from: sel,
+      from: day,
       slotId: sl.id,
       ex: sl.ex
     });
@@ -11150,13 +11118,13 @@ function ProgramTab({
   const runOp = (kind, from, to, mode) => {
     const next = kind === "move" ? moveDay(days, from, to, mode) : kind === "copy" ? copyDay(days, from, to, mode) : swapDays(days, from, to);
     applyDays(next, (kind === "move" ? "Moved to " : kind === "copy" ? "Copied to " : "Swapped with ") + niceDay(to));
-    setSelDate(to);
+    setDay(to);
   };
   // A calendar tap is a destination while something is armed, and an ordinary day
   // selection the rest of the time.
   const pickDay = ds => {
     if (!pending) {
-      setSelDate(ds);
+      setDay(ds);
       return;
     }
     const {
@@ -11167,7 +11135,7 @@ function ProgramTab({
     if (ds === from) return;
     if (kind === "slot") {
       applyDays(moveSlotToDay(days, from, ds, pending.slotId), `Moved ${shortLift(pending.ex)} to ${niceDay(ds)}`);
-      setSelDate(ds);
+      setDay(ds);
       return;
     }
     // A swap is unambiguous whatever is on either day. Move and copy have to ask
@@ -11183,9 +11151,9 @@ function ProgramTab({
     runOp(kind, from, ds, "replace");
   };
   const shiftBlock = n => {
-    const merged = shiftCollisions(days, sel, n);
-    applyDays(shiftFrom(days, sel, n), `Pushed ${n > 0 ? "forward" : "back"} ${Math.abs(n) === 7 ? "a week" : "a day"}` + (merged ? ` · ${merged} day${merged === 1 ? "" : "s"} combined` : ""));
-    setSelDate(addDays(sel, n));
+    const merged = shiftCollisions(days, day, n);
+    applyDays(shiftFrom(days, day, n), `Pushed ${n > 0 ? "forward" : "back"} ${Math.abs(n) === 7 ? "a week" : "a day"}` + (merged ? ` · ${merged} day${merged === 1 ? "" : "s"} combined` : ""));
+    setDay(addDays(day, n));
   };
 
   // "Done" counts planned days you actually logged something on, not every day you
@@ -11217,204 +11185,157 @@ function ProgramTab({
       y: d.getFullYear(),
       m: d.getMonth()
     });
-    setSelDate(todayStr());
+    setDay(todayStr());
   };
+  const navBtn = {
+    width: 30,
+    height: 30,
+    borderRadius: R.pill,
+    border: `1px solid ${C.line}`,
+    background: "rgba(255,255,255,0.03)",
+    color: C.muted,
+    cursor: "pointer",
+    display: "grid",
+    placeItems: "center",
+    WebkitTapHighlightColor: "transparent",
+    padding: 0,
+    flexShrink: 0
+  };
+  // "Dec 8 – 14", or across a month boundary "Dec 29 – Jan 4".
+  const spanLabel = (() => {
+    const w = weekDates(day),
+      a = dayStart(w[0]),
+      b = dayStart(w[6]);
+    const mo = d => d.toLocaleDateString(undefined, {
+      month: "short"
+    });
+    return a.getMonth() === b.getMonth() ? `${mo(a)} ${a.getDate()} – ${b.getDate()}` : `${mo(a)} ${a.getDate()} – ${mo(b)} ${b.getDate()}`;
+  })();
   return /*#__PURE__*/React.createElement("div", {
     style: {
       display: "flex",
       flexDirection: "column",
-      gap: 14
-    }
-  }, /*#__PURE__*/React.createElement(Card, {
-    accent: C.red
-  }, /*#__PURE__*/React.createElement("input", {
-    value: program.name,
-    onChange: e => setProgram(pr => ({
-      ...pr,
-      name: e.target.value
-    })),
-    style: {
-      width: "100%",
-      background: "none",
-      border: "none",
-      outline: "none",
-      color: C.text,
-      fontFamily: SANS,
-      fontWeight: 800,
-      fontSize: 21,
-      letterSpacing: "-0.02em",
-      padding: 0
-    }
-  }), /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: "flex",
-      gap: 12,
-      marginTop: 14,
-      flexWrap: "wrap",
-      alignItems: "flex-end"
+      gap: 12
     }
   }, /*#__PURE__*/React.createElement("div", {
     style: {
-      flex: "1 1 150px"
+      position: "sticky",
+      top: 0,
+      zIndex: 14,
+      margin: "0 -16px",
+      padding: "6px 16px 9px",
+      background: "rgba(6,7,11,0.92)",
+      backdropFilter: "blur(16px)",
+      WebkitBackdropFilter: "blur(16px)",
+      borderBottom: `1px solid ${C.line}`
     }
   }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 10.5,
-      color: C.muted,
-      marginBottom: 6,
-      fontWeight: 700
-    }
-  }, "Block starts"), /*#__PURE__*/React.createElement("input", {
-    type: "date",
-    value: program.startDate,
-    onChange: e => setProgram(pr => ({
-      ...pr,
-      startDate: e.target.value || todayStr()
-    })),
-    style: {
-      width: "100%",
-      background: "rgba(0,0,0,0.35)",
-      border: `1px solid ${C.line}`,
-      borderRadius: R.input,
-      padding: "0 13px",
-      height: 44,
-      color: C.text,
-      fontFamily: MONO,
-      fontSize: 14.5,
-      fontWeight: 700,
-      outline: "none",
-      colorScheme: "dark"
-    }
-  })), /*#__PURE__*/React.createElement(Btn, {
-    kind: program.active ? "solid" : "ghost",
-    style: {
-      minHeight: 44,
-      fontSize: 12.5
-    },
-    onClick: () => setProgram(pr => ({
-      ...pr,
-      active: !pr.active
-    }))
-  }, program.active ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(Check, {
-    size: 15
-  }), " Running") : "Paused")), /*#__PURE__*/React.createElement("div", {
     style: {
       display: "flex",
       alignItems: "center",
-      gap: 14,
-      marginTop: 15
+      gap: 8,
+      marginBottom: 7
     }
-  }, /*#__PURE__*/React.createElement(Ring, {
-    value: blockStats.done,
-    max: Math.max(1, blockStats.planned),
-    size: 62,
-    stroke: 6,
-    color: C.red
-  }, /*#__PURE__*/React.createElement("span", {
+  }, /*#__PURE__*/React.createElement("button", {
+    onClick: () => setDay(addDays(day, -7)),
+    "aria-label": "Previous week",
+    style: navBtn
+  }, /*#__PURE__*/React.createElement(ChevronDown, {
+    size: 14,
     style: {
-      fontFamily: MONO,
-      fontSize: 14,
-      fontWeight: 700,
-      letterSpacing: "-0.02em"
+      transform: "rotate(90deg)"
     }
-  }, blockStats.planned ? Math.round(blockStats.done / blockStats.planned * 100) : 0), /*#__PURE__*/React.createElement("span", {
-    style: {
-      fontFamily: MONO,
-      fontSize: 7.5,
-      color: C.faint,
-      fontWeight: 600
-    }
-  }, "%")), /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: "flex",
-      flex: 1,
-      minWidth: 0
-    }
-  }, [["Week", blockStats.week > 0 ? String(blockStats.week) : "—"], ["Done", String(blockStats.done)], ["Planned", String(blockStats.planned)]].map(([k, v], i) => /*#__PURE__*/React.createElement("div", {
-    key: k,
+  })), /*#__PURE__*/React.createElement("button", {
+    onClick: () => setMonthOpen(v => !v),
+    "aria-label": "Show the month",
+    "aria-expanded": monthOpen,
     style: {
       flex: 1,
       minWidth: 0,
-      paddingLeft: i ? 11 : 0,
-      borderLeft: i ? `1px solid ${C.line}` : "none",
-      marginLeft: i ? 11 : 0
+      background: "none",
+      border: "none",
+      padding: 0,
+      cursor: "pointer",
+      color: C.text,
+      display: "inline-flex",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 6,
+      WebkitTapHighlightColor: "transparent"
     }
-  }, /*#__PURE__*/React.createElement("div", {
+  }, /*#__PURE__*/React.createElement("span", {
     style: {
-      fontFamily: MONO,
-      fontSize: 16,
-      fontWeight: 700,
-      letterSpacing: "-0.02em"
+      fontFamily: SANS,
+      fontWeight: 800,
+      fontSize: 13.5,
+      letterSpacing: "-0.01em"
     }
-  }, v), /*#__PURE__*/React.createElement("div", {
+  }, spanLabel), /*#__PURE__*/React.createElement(ChevronDown, {
+    size: 13,
     style: {
-      ...label2,
       color: C.faint,
-      marginTop: 3
+      transform: monthOpen ? "rotate(180deg)" : "none",
+      transition: ".2s"
     }
-  }, k))))), /*#__PURE__*/React.createElement("div", {
+  })), /*#__PURE__*/React.createElement("button", {
+    onClick: () => setDay(addDays(day, 7)),
+    "aria-label": "Next week",
+    style: navBtn
+  }, /*#__PURE__*/React.createElement(ChevronDown, {
+    size: 14,
     style: {
-      fontSize: 11.5,
-      color: C.faint,
-      marginTop: 13
+      transform: "rotate(-90deg)"
     }
-  }, blockStats.span || "Nothing scheduled yet"), /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: "flex",
-      gap: 8,
-      marginTop: 11,
-      flexWrap: "wrap"
-    }
-  }, /*#__PURE__*/React.createElement(Btn, {
-    kind: "solid",
-    style: {
-      flex: "1 1 auto",
-      minHeight: 40,
-      fontSize: 12.5
-    },
-    onClick: () => setCoachOpen(true)
-  }, "Build me a block")), /*#__PURE__*/React.createElement("div", {
+  }))), /*#__PURE__*/React.createElement(WeekStrip, {
+    day: day,
+    onSel: pickDay,
+    days: days,
+    loggedDays: loggedDays,
+    state: state
+  }), /*#__PURE__*/React.createElement("div", {
     style: {
       display: "flex",
       alignItems: "center",
       gap: 14,
-      marginTop: 11
+      marginTop: 8
     }
-  }, /*#__PURE__*/React.createElement("button", {
-    onClick: () => setPicking2(true),
+  }, day !== todayStr() && /*#__PURE__*/React.createElement("button", {
+    onClick: jumpToday,
     style: {
       background: "none",
       border: "none",
-      color: C.muted,
-      fontWeight: 700,
+      color: C.red,
+      fontWeight: 800,
       fontSize: 11.5,
       cursor: "pointer",
       padding: 0
     }
-  }, "Programmes"), /*#__PURE__*/React.createElement("button", {
-    onClick: () => setLibOpen(true),
+  }, "Today"), /*#__PURE__*/React.createElement("button", {
+    onClick: () => setBlockOpen(true),
+    "aria-label": "Block options",
     style: {
       background: "none",
       border: "none",
       color: C.muted,
-      fontWeight: 700,
-      fontSize: 11.5,
-      cursor: "pointer",
-      padding: 0
-    }
-  }, "Library", library.length ? ` · ${library.length}` : ""), /*#__PURE__*/React.createElement("button", {
-    onClick: () => setResetting(true),
-    style: {
-      background: "none",
-      border: "none",
-      color: C.faint,
       fontWeight: 700,
       fontSize: 11.5,
       cursor: "pointer",
       padding: 0,
       marginLeft: "auto"
     }
-  }, "Reset\u2026"))), pending && /*#__PURE__*/React.createElement(Card, {
+  }, program && program.name ? program.name : "Block", " \u2304"))), monthOpen && /*#__PURE__*/React.createElement(MonthCalendar, {
+    y: cur.y,
+    m: cur.m,
+    day: day,
+    onSel: ds => {
+      pickDay(ds);
+      setMonthOpen(false);
+    },
+    onShift: shift,
+    program: program,
+    loggedDays: loggedDays,
+    state: state
+  }), pending && /*#__PURE__*/React.createElement(Card, {
     accent: C.blue,
     style: {
       padding: "12px 14px"
@@ -11449,51 +11370,77 @@ function ProgramTab({
       fontSize: 12
     },
     onClick: () => setPending(null)
-  }, "Cancel"))), /*#__PURE__*/React.createElement(MonthCalendar, {
-    y: cur.y,
-    m: cur.m,
-    sel: sel,
-    onSel: pickDay,
-    onShift: shift,
-    program: program,
-    loggedDays: loggedDays,
-    state: state
-  }), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement(SectionHead, {
+  }, "Cancel"))), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement(SectionHead, {
     accent: C.amber,
     right: /*#__PURE__*/React.createElement("span", {
       style: {
         display: "inline-flex",
         alignItems: "center",
-        gap: 13
+        gap: 10
       }
-    }, sel !== todayStr() && /*#__PURE__*/React.createElement("button", {
-      onClick: jumpToday,
+    }, past && /*#__PURE__*/React.createElement("span", {
       style: {
-        background: "none",
-        border: "none",
-        color: C.red,
-        fontWeight: 800,
-        fontSize: 11.5,
-        cursor: "pointer",
-        padding: 0
+        display: "inline-flex",
+        gap: 2,
+        background: "rgba(255,255,255,0.04)",
+        border: `1px solid ${C.line}`,
+        borderRadius: R.pill,
+        padding: 2
       }
-    }, "Today"), /*#__PURE__*/React.createElement("button", {
+    }, [["train", "Train"], ["edit", "Edit"]].map(([k, t]) => /*#__PURE__*/React.createElement("button", {
+      key: k,
+      onClick: () => setEditing(k === "edit"),
+      "aria-pressed": mode === k,
+      style: {
+        border: "none",
+        borderRadius: R.pill,
+        padding: "4px 11px",
+        cursor: "pointer",
+        fontFamily: SANS,
+        fontWeight: 800,
+        fontSize: 11,
+        background: mode === k ? C.surface2 : "transparent",
+        color: mode === k ? C.text : C.faint,
+        WebkitTapHighlightColor: "transparent"
+      }
+    }, t))), /*#__PURE__*/React.createElement("button", {
       onClick: () => setDayOpen(true),
+      "aria-label": "Day options",
       style: {
         background: "none",
         border: "none",
-        color: C.muted,
+        color: C.faint,
         fontWeight: 800,
-        fontSize: 11.5,
+        fontSize: 15,
         cursor: "pointer",
-        padding: 0
+        padding: "0 2px",
+        lineHeight: 1
       }
-    }, "Edit day"))
+    }, "\u22EF"))
   }, selDate.toLocaleDateString(undefined, {
     weekday: "long",
     month: "short",
     day: "numeric"
-  }), weekNo >= 1 ? ` · week ${weekNo}` : ""), did.length > 0 && /*#__PURE__*/React.createElement(Card, {
+  }), weekNo >= 1 ? ` · week ${weekNo}` : ""), mode === "train" ? /*#__PURE__*/React.createElement(DayTrainer, {
+    state,
+    setState,
+    sel: selLift,
+    setSel,
+    models,
+    addExercise,
+    updateExercise,
+    logSet,
+    updateSet,
+    deleteSet,
+    settings,
+    setSetting,
+    denoms,
+    meetDays,
+    meetName,
+    logDate: day,
+    saveClip,
+    dropClip
+  }) : /*#__PURE__*/React.createElement(React.Fragment, null, did.length > 0 && /*#__PURE__*/React.createElement(Card, {
     style: {
       marginBottom: 12
     }
@@ -11610,9 +11557,9 @@ function ProgramTab({
       const patch = {};
       for (const k of Object.keys(next)) if (next[k] !== d.sl[k]) patch[k] = next[k];
       setSlot(d.sl.id, next);
-      const later = Object.keys(program.days || {}).filter(x => x > sel).filter(x => (program.days[x] || []).some(y => y.ex === d.sl.ex)).length;
+      const later = Object.keys(program.days || {}).filter(x => x > day).filter(x => (program.days[x] || []).some(y => y.ex === d.sl.ex)).length;
       if (later > 0 && Object.keys(patch).length) setSpreadPlan({
-        date: sel,
+        date: day,
         fromEx: d.sl.ex,
         patch,
         n: later
@@ -11647,15 +11594,15 @@ function ProgramTab({
     })
   }, /*#__PURE__*/React.createElement(Plus, {
     size: 16
-  }), " Add movement"), weekCount > 0 && /*#__PURE__*/React.createElement(Btn, {
+  }), " Add movement"), past && /*#__PURE__*/React.createElement(Btn, {
     kind: "ghost",
     style: {
       width: "100%",
       marginTop: 9,
       fontSize: 13
     },
-    onClick: () => setCloning(true)
-  }, "Copy this week into next week")), /*#__PURE__*/React.createElement(ExercisePicker, {
+    onClick: () => setEditing(false)
+  }, "Done \u2014 train this day"))), /*#__PURE__*/React.createElement(ExercisePicker, {
     open: !!picking,
     onClose: () => setPicking(null),
     existing: Object.keys(state.exercises),
@@ -11675,7 +11622,7 @@ function ProgramTab({
     fromLabel: "week " + weekNo,
     onClone: rule => {
       cloneWeek(rule);
-      setSelDate(addDays(sel, 7));
+      setDay(addDays(day, 7));
     }
   }), /*#__PURE__*/React.createElement(CoachSheet, {
     open: coachOpen,
@@ -11694,7 +11641,7 @@ function ProgramTab({
         startDate: opts.startDate,
         active: true
       }));
-      setSelDate(opts.startDate);
+      setDay(opts.startDate);
       const d = dayStart(opts.startDate);
       setCur({
         y: d.getFullYear(),
@@ -11720,7 +11667,7 @@ function ProgramTab({
         startDate: opts.startDate,
         active: true
       }));
-      setSelDate(opts.startDate);
+      setDay(opts.startDate);
       const d = dayStart(opts.startDate);
       setCur({
         y: d.getFullYear(),
@@ -11730,11 +11677,11 @@ function ProgramTab({
   }), /*#__PURE__*/React.createElement(DaySheet, {
     open: dayOpen,
     onClose: () => setDayOpen(false),
-    dateStr: sel,
+    dateStr: day,
     days: days,
     onArm: arm,
     onShift: shiftBlock,
-    onClear: () => applyDays(dropDay(days, sel), "Cleared " + niceDay(sel))
+    onClear: () => applyDays(dropDay(days, day), "Cleared " + niceDay(day))
   }), /*#__PURE__*/React.createElement(ConflictSheet, {
     open: !!conflict,
     onClose: () => setConflict(null),
@@ -11814,7 +11761,7 @@ function ProgramTab({
         startDate: start,
         active: true
       }));
-      setSelDate(start);
+      setDay(start);
       const d = dayStart(start);
       setCur({
         y: d.getFullYear(),
@@ -11826,6 +11773,35 @@ function ProgramTab({
       name: (nm || "").trim() || x.name
     } : x)),
     onDelete: id => setLibrary(l => l.filter(x => x.id !== id))
+  }), /*#__PURE__*/React.createElement(BlockSheet, {
+    open: blockOpen,
+    onClose: () => setBlockOpen(false),
+    program: program,
+    setProgram: setProgram,
+    stats: blockStats,
+    libraryCount: library.length,
+    weekLabel: "week " + weekNo,
+    hasWeek: weekCount > 0,
+    onCoach: () => {
+      setBlockOpen(false);
+      setCoachOpen(true);
+    },
+    onProgrammes: () => {
+      setBlockOpen(false);
+      setPicking2(true);
+    },
+    onLibrary: () => {
+      setBlockOpen(false);
+      setLibOpen(true);
+    },
+    onClone: () => {
+      setBlockOpen(false);
+      setCloning(true);
+    },
+    onReset: () => {
+      setBlockOpen(false);
+      setResetting(true);
+    }
   }), /*#__PURE__*/React.createElement(ResetSheet, {
     open: resetting,
     onClose: () => setResetting(false),
@@ -11839,7 +11815,7 @@ function ProgramTab({
       const nd = {
         ...(pr.days || {})
       };
-      for (const d of weekDates(sel)) delete nd[d];
+      for (const d of weekDates(day)) delete nd[d];
       return {
         ...pr,
         days: nd
@@ -11847,7 +11823,7 @@ function ProgramTab({
     }),
     onTrimAfter: () => setProgram(pr => {
       const nd = {};
-      const cut = addDays(weekStartOf(sel), 7);
+      const cut = addDays(weekStartOf(day), 7);
       for (const k of Object.keys(pr.days || {})) if (k < cut) nd[k] = pr.days[k];
       return {
         ...pr,
@@ -12254,7 +12230,6 @@ function TimedLogger({
   sel,
   logSet,
   logDate,
-  setLogDate,
   unit,
   slot
 }) {
@@ -12391,10 +12366,7 @@ function TimedLogger({
       marginBottom: 6,
       fontWeight: 700
     }
-  }, "Date"), /*#__PURE__*/React.createElement(DateField, {
-    value: logDate,
-    onChange: setLogDate
-  })), /*#__PURE__*/React.createElement(Btn, {
+  }, "Date")), /*#__PURE__*/React.createElement(Btn, {
     kind: "primary",
     onClick: log,
     style: {
@@ -12407,7 +12379,325 @@ function TimedLogger({
 }
 
 /* =============================== TRAIN TAB =============================== */
-function TrainTab({
+/* HOW A DAY READS, in one place. Behind today the calendar is a record; ahead of
+   it, a plan. The week strip and the month grid are two sizes of the same thing,
+   so they ask the same function what a day looks like rather than each carrying
+   their own idea of it. */
+function dayMark(ds, days, loggedDays, state) {
+  const today = todayStr();
+  const slots = (days || {})[ds] || [];
+  const planned = slots.length;
+  const did = (loggedDays || {})[ds] || 0;
+  const kind = did && planned ? "done" : did ? "extra" : planned ? ds < today ? "missed" : "ahead" : "rest";
+  const marks = kind === "extra" ? [{
+    hue: C.good,
+    fill: true
+  }] : kind === "rest" ? [] : slots.slice(0, 3).map(sl => ({
+    hue: hueFor(sl.ex, state),
+    fill: kind !== "missed",
+    dim: kind === "ahead"
+  }));
+  const said = kind === "done" ? `${planned} planned, trained` : kind === "extra" ? `trained, ${did} logged` : kind === "missed" ? `${planned} planned, not trained` : kind === "ahead" ? `${planned} planned` : "nothing planned";
+  return {
+    kind,
+    marks,
+    said,
+    planned,
+    did
+  };
+}
+function DayMarks({
+  marks,
+  lit,
+  size = 5
+}) {
+  return /*#__PURE__*/React.createElement("span", {
+    style: {
+      display: "flex",
+      gap: 2,
+      height: size,
+      alignItems: "center",
+      justifyContent: "center"
+    }
+  }, marks.map((mk, k) => /*#__PURE__*/React.createElement("span", {
+    key: k,
+    style: {
+      width: size,
+      height: size,
+      borderRadius: 99,
+      boxSizing: "border-box",
+      background: mk.fill ? lit ? "#fff" : mk.hue : "transparent",
+      border: mk.fill ? "none" : `1px solid ${lit ? "rgba(255,255,255,0.8)" : tint(mk.hue, 0.7)}`,
+      opacity: mk.dim ? 0.5 : 1
+    }
+  })));
+}
+
+/* THE WEEK, as seven thumb-sized days. A month grid costs half a phone screen
+   and you are almost always within a few days of now, so the strip is what you
+   get and the grid is one tap behind it. */
+function WeekStrip({
+  day,
+  onSel,
+  days,
+  loggedDays,
+  state
+}) {
+  const week = weekDates(day);
+  const today = todayStr();
+  return /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      gap: 4
+    }
+  }, week.map((ds, i) => {
+    const m = dayMark(ds, days, loggedDays, state);
+    const isSel = ds === day,
+      isToday = ds === today;
+    const d = dayStart(ds);
+    return /*#__PURE__*/React.createElement("button", {
+      key: ds,
+      "data-date": ds,
+      onClick: () => onSel(ds),
+      "aria-current": isToday ? "date" : undefined,
+      "aria-label": d.toLocaleDateString(undefined, {
+        weekday: "long",
+        month: "long",
+        day: "numeric"
+      }) + ", " + m.said,
+      style: {
+        flex: 1,
+        minWidth: 0,
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        gap: 3,
+        padding: "6px 0 5px",
+        borderRadius: 11,
+        cursor: "pointer",
+        border: isToday && !isSel ? `1px solid ${C.red}` : isSel ? "1px solid transparent" : m.kind === "missed" ? "1px dashed rgba(255,255,255,0.17)" : "1px solid rgba(255,255,255,0.05)",
+        background: isSel ? G.red : m.did ? "rgba(255,255,255,0.07)" : "transparent",
+        color: isSel ? "#fff" : m.kind === "rest" ? C.faint : m.kind === "missed" ? C.muted : C.text,
+        WebkitTapHighlightColor: "transparent",
+        transition: "background .12s ease"
+      }
+    }, /*#__PURE__*/React.createElement("span", {
+      style: {
+        fontFamily: MONO,
+        fontSize: 8.5,
+        fontWeight: 700,
+        letterSpacing: "0.06em",
+        color: isSel ? "rgba(255,255,255,0.75)" : C.faint
+      }
+    }, DOW[i]), /*#__PURE__*/React.createElement("span", {
+      style: {
+        fontFamily: MONO,
+        fontSize: 15,
+        fontWeight: isSel ? 700 : 600,
+        letterSpacing: "-0.02em"
+      }
+    }, d.getDate()), /*#__PURE__*/React.createElement(DayMarks, {
+      marks: m.marks,
+      lit: isSel,
+      size: 4.5
+    }));
+  }));
+}
+
+/* Everything about the BLOCK rather than about today: what it is called, when it
+   starts, how far through it you are, and the four doors that write or wipe it.
+   None of it is wanted while you are training, and all of it used to sit above
+   the calendar taking the top third of the screen. */
+function BlockSheet({
+  open,
+  onClose,
+  program,
+  setProgram,
+  stats,
+  libraryCount,
+  onCoach,
+  onProgrammes,
+  onLibrary,
+  onClone,
+  onReset,
+  weekLabel,
+  hasWeek
+}) {
+  if (!open) return null;
+  const link = (t, onClick, col) => /*#__PURE__*/React.createElement("button", {
+    onClick: onClick,
+    style: {
+      background: "none",
+      border: "none",
+      color: col || C.muted,
+      fontWeight: 700,
+      fontSize: 12.5,
+      cursor: "pointer",
+      padding: "11px 0",
+      textAlign: "left",
+      width: "100%",
+      borderBottom: `1px solid ${C.line}`,
+      WebkitTapHighlightColor: "transparent"
+    }
+  }, t);
+  return /*#__PURE__*/React.createElement(Sheet, {
+    open: open,
+    onClose: onClose,
+    title: "This block"
+  }, program ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("input", {
+    value: program.name,
+    onChange: e => setProgram(pr => ({
+      ...pr,
+      name: e.target.value
+    })),
+    "aria-label": "Block name",
+    style: {
+      width: "100%",
+      boxSizing: "border-box",
+      background: "none",
+      border: "none",
+      outline: "none",
+      color: C.text,
+      fontFamily: SANS,
+      fontWeight: 800,
+      fontSize: 20,
+      letterSpacing: "-0.02em",
+      padding: 0
+    }
+  }), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      gap: 12,
+      marginTop: 13,
+      flexWrap: "wrap",
+      alignItems: "flex-end"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      flex: "1 1 150px"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 10.5,
+      color: C.muted,
+      marginBottom: 6,
+      fontWeight: 700
+    }
+  }, "Block starts"), /*#__PURE__*/React.createElement("input", {
+    type: "date",
+    value: program.startDate,
+    onChange: e => setProgram(pr => ({
+      ...pr,
+      startDate: e.target.value || todayStr()
+    })),
+    style: {
+      width: "100%",
+      boxSizing: "border-box",
+      background: "rgba(0,0,0,0.35)",
+      border: `1px solid ${C.line}`,
+      borderRadius: R.input,
+      padding: "0 13px",
+      height: 44,
+      color: C.text,
+      fontFamily: MONO,
+      fontSize: 14.5,
+      fontWeight: 700,
+      outline: "none",
+      colorScheme: "dark"
+    }
+  })), /*#__PURE__*/React.createElement(Btn, {
+    kind: program.active ? "solid" : "ghost",
+    style: {
+      minHeight: 44,
+      fontSize: 12.5
+    },
+    onClick: () => setProgram(pr => ({
+      ...pr,
+      active: !pr.active
+    }))
+  }, program.active ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(Check, {
+    size: 15
+  }), " Running") : "Paused")), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      alignItems: "center",
+      gap: 14,
+      margin: "16px 0 4px"
+    }
+  }, /*#__PURE__*/React.createElement(Ring, {
+    value: stats.done,
+    max: Math.max(1, stats.planned),
+    size: 58,
+    stroke: 6,
+    color: C.red
+  }, /*#__PURE__*/React.createElement("span", {
+    style: {
+      fontFamily: MONO,
+      fontSize: 13,
+      fontWeight: 700,
+      letterSpacing: "-0.02em"
+    }
+  }, stats.planned ? Math.round(stats.done / stats.planned * 100) : 0), /*#__PURE__*/React.createElement("span", {
+    style: {
+      fontFamily: MONO,
+      fontSize: 7.5,
+      color: C.faint,
+      fontWeight: 600
+    }
+  }, "%")), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      flex: 1,
+      minWidth: 0
+    }
+  }, [["Week", stats.week > 0 ? String(stats.week) : "—"], ["Done", String(stats.done)], ["Planned", String(stats.planned)]].map(([k, v], i) => /*#__PURE__*/React.createElement("div", {
+    key: k,
+    style: {
+      flex: 1,
+      minWidth: 0,
+      paddingLeft: i ? 11 : 0,
+      borderLeft: i ? `1px solid ${C.line}` : "none",
+      marginLeft: i ? 11 : 0
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontFamily: MONO,
+      fontSize: 16,
+      fontWeight: 700,
+      letterSpacing: "-0.02em"
+    }
+  }, v), /*#__PURE__*/React.createElement("div", {
+    style: {
+      ...label2,
+      color: C.faint,
+      marginTop: 3
+    }
+  }, k))))), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 11.5,
+      color: C.faint,
+      marginBottom: 14
+    }
+  }, stats.span || "Nothing scheduled yet")) : /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 13,
+      color: C.muted,
+      lineHeight: 1.6,
+      marginBottom: 16
+    }
+  }, "No block yet. You do not need one \u2014 add movements to any day and train them. A block just means the days are written before you get there."), /*#__PURE__*/React.createElement(Btn, {
+    kind: "primary",
+    style: {
+      width: "100%",
+      minHeight: 46
+    },
+    onClick: onCoach
+  }, "Build me a block"), link(`Choose from ${PROGRAMS.length} programmes`, onProgrammes), link(`Saved blocks${libraryCount ? ` · ${libraryCount}` : ""}`, onLibrary), hasWeek && link(`Copy ${weekLabel} into next week`, onClone), program && link("Reset…", onReset, C.faint));
+}
+
+/* ONE DAY, BEING TRAINED. The calendar above it owns which day that is; this
+   owns everything that happens inside it. */
+function DayTrainer({
   state,
   setState,
   sel,
@@ -12423,8 +12713,7 @@ function TrainTab({
   denoms,
   meetDays,
   meetName,
-  setTab,
-  openDayTools,
+  logDate,
   saveClip,
   dropClip
 }) {
@@ -12459,7 +12748,10 @@ function TrainTab({
   // next movement, because it is a result, not a toast.
   const [failNote, setFailNote] = useState(null);
   const [filming, setFilming] = useState(null);
-  const [logDate, setLogDate] = useState(todayStr());
+  // Which day this is, and who owns it: the calendar above. Train used to carry
+  // its own date picker, which is how you ended up with two places to say what
+  // day it was and one of them not on the screen you were looking at.
+
   const model = sel && models[sel] ? models[sel] : {
     e1rm: null,
     points: [],
@@ -12505,7 +12797,6 @@ function TrainTab({
   const tickSel = !!sel && isTickOnly(sel, state);
   const setTick = (name, on) => setState(st => withTick(st, logDate, name, on));
   const timedSlot = sessionSlots.find(x => x.ex === sel && slotTimed(x)) || null;
-  const progWeek = state.program ? "Week " + weekNoFor(state.program, logDate) : null;
   // How many sets a slot actually asks for: a top set plus its back-offs, or just the
   // straight sets across. Progress is counted against that total rather than against
   // "has anything been logged", so a 5×5 reads 2/5 after two sets instead of done.
@@ -12874,7 +13165,6 @@ function TrainTab({
   // The plan usually has the target right, so it stays folded away until it doesn't.
   const [targetOpen, setTargetOpen] = useState(false);
   const [bwEntry, setBwEntry] = useState("");
-  const [dateOpen, setDateOpen] = useState(false);
   const [lastOpen, setLastOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [dayOpen, setDayOpen] = useState(false);
@@ -12883,7 +13173,6 @@ function TrainTab({
   // Everything logged on the day being viewed, which is what a recap is about.
   const recapSession = useMemo(() => sessionForDay(state, models, logDate), [state.exercises, models, logDate]);
   const recapReady = !!recapSession;
-  const backdated = logDate !== todayStr();
   const dayDone = !!(state.done || {})[logDate];
   const markDone = () => setState(st => ({
     ...st,
@@ -13361,7 +13650,6 @@ function TrainTab({
     sel,
     logSet,
     logDate,
-    setLogDate,
     unit,
     slot: timedSlot
   }) : tickSel ? /*#__PURE__*/React.createElement(TickLogger, {
@@ -14402,7 +14690,7 @@ function TrainTab({
   }, /*#__PURE__*/React.createElement(SectionHead, {
     accent: C.amber,
     sub: "Tap a movement to start it \u2014 IRONSET creates the lift and calibrates from your first set."
-  }, progWeek ? progWeek + " · " + dayKeyFor(logDate) : "Today's session"), /*#__PURE__*/React.createElement("div", {
+  }, "This session"), /*#__PURE__*/React.createElement("div", {
     style: {
       display: "flex",
       flexDirection: "column",
@@ -14502,75 +14790,13 @@ function TrainTab({
       flexDirection: "column",
       gap: 12
     }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      position: "sticky",
-      top: 0,
-      zIndex: 12,
-      paddingTop: 4,
-      background: "rgba(6,7,11,0.86)",
-      backdropFilter: "blur(16px)",
-      WebkitBackdropFilter: "blur(16px)",
-      margin: "0 -16px",
-      padding: "6px 16px 0"
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: "flex",
-      alignItems: "baseline",
-      justifyContent: "space-between",
-      gap: 10,
-      marginBottom: 8
-    }
-  }, /*#__PURE__*/React.createElement("button", {
-    onClick: () => setDateOpen(v => !v),
-    style: {
-      background: "none",
-      border: "none",
-      padding: 0,
-      cursor: "pointer",
-      display: "inline-flex",
-      alignItems: "center",
-      gap: 6,
-      WebkitTapHighlightColor: "transparent"
-    }
-  }, /*#__PURE__*/React.createElement("span", {
-    style: {
-      ...label,
-      fontSize: 9.5,
-      color: backdated ? C.gold : C.muted
-    }
-  }, backdated ? dayStart(logDate).toLocaleDateString(undefined, {
-    weekday: "short",
-    month: "short",
-    day: "numeric"
-  }) : sessionSlots.length ? progWeek ? progWeek + " · " + dayKeyFor(logDate) : "Today" : "Training"), /*#__PURE__*/React.createElement(ChevronDown, {
-    size: 11,
-    style: {
-      color: backdated ? C.gold : C.faint,
-      transform: dateOpen ? "rotate(180deg)" : "none",
-      transition: ".2s"
-    }
-  })), sessionSlots.length > 0 && /*#__PURE__*/React.createElement("button", {
-    onClick: () => openDayTools && openDayTools(logDate),
-    style: {
-      background: "none",
-      border: "none",
-      color: C.faint,
-      fontWeight: 800,
-      fontSize: 11,
-      cursor: "pointer",
-      padding: 0,
-      marginLeft: "auto",
-      WebkitTapHighlightColor: "transparent"
-    }
-  }, "Edit day")), sessionSlots.length > 0 && /*#__PURE__*/React.createElement("div", {
+  }, sessionSlots.length > 0 && /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
     style: {
       width: "100%",
       display: "flex",
       alignItems: "center",
       gap: 10,
-      padding: "0 0 9px"
+      padding: "0 0 2px"
     }
   }, /*#__PURE__*/React.createElement("span", {
     style: {
@@ -14599,49 +14825,7 @@ function TrainTab({
       letterSpacing: "0.03em",
       color: dayProgress.left === 0 ? C.good : C.muted
     }
-  }, dayProgress.left === 0 ? "SESSION DONE" : `${dayProgress.done}/${dayProgress.total} ${sessionSlots.some(sl => isTickOnly(sl.ex, state)) ? "DONE" : "SETS"}`)), dateOpen && /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: "flex",
-      gap: 7,
-      alignItems: "center",
-      flexWrap: "wrap",
-      marginBottom: 9
-    }
-  }, /*#__PURE__*/React.createElement(Chip, {
-    sm: true,
-    active: !backdated,
-    onClick: () => {
-      setLogDate(todayStr());
-      setDateOpen(false);
-    }
-  }, "Today"), /*#__PURE__*/React.createElement(Chip, {
-    sm: true,
-    active: logDate === addDays(todayStr(), -1),
-    onClick: () => {
-      setLogDate(addDays(todayStr(), -1));
-      setDateOpen(false);
-    }
-  }, "Yesterday"), /*#__PURE__*/React.createElement("input", {
-    type: "date",
-    value: logDate,
-    max: todayStr(),
-    onChange: e => setLogDate(e.target.value || todayStr()),
-    style: {
-      flex: "1 1 140px",
-      minWidth: 0,
-      background: "rgba(0,0,0,0.35)",
-      border: `1px solid ${C.line}`,
-      borderRadius: R.input,
-      padding: "0 11px",
-      height: 38,
-      color: C.text,
-      fontFamily: MONO,
-      fontSize: 13,
-      fontWeight: 700,
-      outline: "none",
-      colorScheme: "dark"
-    }
-  }))), spread && /*#__PURE__*/React.createElement(Card, {
+  }, dayProgress.left === 0 ? "SESSION DONE" : `${dayProgress.done}/${dayProgress.total} ${sessionSlots.some(sl => isTickOnly(sl.ex, state)) ? "DONE" : "SETS"}`))), spread && /*#__PURE__*/React.createElement(Card, {
     accent: C.blue,
     style: {
       padding: "13px 15px"
@@ -14705,24 +14889,7 @@ function TrainTab({
       marginTop: 8,
       lineHeight: 1.45
     }
-  }, "Reps, sets and effort stay as each week has them \u2014 that is the block doing its job.")), backdated && /*#__PURE__*/React.createElement(Callout, {
-    tone: "warn"
-  }, "Logging to ", dayStart(logDate).toLocaleDateString(undefined, {
-    weekday: "long",
-    month: "short",
-    day: "numeric"
-  }), ", not today.", /*#__PURE__*/React.createElement("button", {
-    onClick: () => setLogDate(todayStr()),
-    style: {
-      background: "none",
-      border: "none",
-      color: C.gold,
-      fontWeight: 800,
-      fontSize: 11.5,
-      cursor: "pointer",
-      padding: "0 0 0 8px"
-    }
-  }, "Back to today")), meetDays != null && meetDays >= 0 && meetDays <= 21 && /*#__PURE__*/React.createElement(Callout, {
+  }, "Reps, sets and effort stay as each week has them \u2014 that is the block doing its job.")), meetDays != null && meetDays >= 0 && meetDays <= 21 && /*#__PURE__*/React.createElement(Callout, {
     tone: "warn"
   }, meetDays === 0 ? "Meet day" : `${meetDays} day${meetDays === 1 ? "" : "s"} to ${meetName || "your meet"}`, meetDays > 0 ? " — openers and taper matter more than another hard session now." : ""), sessionRows.length === 0 ? logger : /*#__PURE__*/React.createElement(React.Fragment, null, sessionRows.map(d => /*#__PURE__*/React.createElement(React.Fragment, {
     key: d.sl.id

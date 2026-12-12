@@ -1,4 +1,4 @@
-import { open } from './harness.mjs';
+import { open, openMonth } from './harness.mjs';
 let F = 0;
 const ok = (c, m) => { if (!c) { F++; console.log('FAIL: ' + m); } else console.log('pass: ' + m); };
 
@@ -27,8 +27,7 @@ const seed = `(() => {
 })()`;
 
 const { b, p, errs } = await open(seed);
-await p.getByRole('button', { name: 'Plan' }).first().click();
-await p.waitForTimeout(500);
+await openMonth(p);
 
 const read = (ds) => p.evaluate((d) => {
   const el = document.querySelector(`[data-date="${d}"]`);

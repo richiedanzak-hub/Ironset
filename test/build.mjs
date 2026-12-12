@@ -1,6 +1,6 @@
 /* Build me a block, after the recommended door stopped being less capable than
    the manual one: set the length, move the start, see the week, then commit. */
-import { open } from './harness.mjs';
+import { open, openBlock } from './harness.mjs';
 let F = 0;
 const say = (b, m) => { if (!b) F++; console.log((b ? 'PASS ' : 'FAIL ') + m); };
 const body = (p) => p.evaluate(() => document.body.innerText);
@@ -37,7 +37,7 @@ const SEED = new Function(`
   }));`);
 
 const { b, p, errs } = await open(SEED);
-await go(p, 'Plan');
+await openBlock(p);
 await pick(p, 'Build me a block');
 await p.waitForTimeout(500);
 

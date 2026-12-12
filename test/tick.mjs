@@ -1,6 +1,6 @@
 /* The third tracking level: work that shows up in the session, gets ticked off,
    and is never asked to name a weight. */
-import { open } from './harness.mjs';
+import { open, toEdit } from './harness.mjs';
 const ok = (b, ...m) => (b ? 'PASS' : 'FAIL') + ' ' + m.join(' ');
 const iso = (d) => { const x = new Date(); x.setDate(x.getDate() + d);
   return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
@@ -41,7 +41,7 @@ const tap = async (p, re) => { const hit = await p.evaluate((src) => { const rx 
 {
   const { b, p, errs } = await open(SEED(false));
   console.log('=== CHOOSING IT ===');
-  await go(p, 'Plan');
+  await toEdit(p);
   await p.evaluate(() => { const el = [...document.querySelectorAll('button')]
     .find((x) => x.textContent.trim().startsWith('Face Pull')); if (el) el.click(); });
   await p.waitForTimeout(450);

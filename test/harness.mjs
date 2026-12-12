@@ -25,7 +25,9 @@ export async function open(seed) {
   await p.goto('file://' + process.cwd() + '/ironset.html');
   await p.waitForSelector('text=Dashboard', { timeout: 20000 });
   for (let i = 0; i < 6; i++) {
-    const next = p.getByRole('button', { name: /Next|Let's lift/ });
+    // Anchored: the calendar's own "Next week" button also matches a loose /Next/,
+    // and six taps of it is six weeks into the future before a test even starts.
+    const next = p.getByRole('button', { name: /^Next$|Let's lift/ });
     if (await next.count() === 0) break;
     await next.first().click(); await p.waitForTimeout(150);
   }
@@ -36,3 +38,15 @@ export const plan = (p) => p.evaluate(() => {
   const d = (s.program && s.program.days) || {};
   return Object.keys(d).sort().map((k) => k + ':' + d[k].map((x) => x.ex).join('+'));
 });
+
+/* Planning and training are one tab now. These are the three places the old
+   Plan tab's screens moved to. */
+const tapExact = async (p, t) => { await p.evaluate((x) => { const el = [...document.querySelectorAll('button')]
+  .filter((y) => y.textContent.trim() === x).pop(); if (el) el.click(); }, t); await p.waitForTimeout(900); };
+const tapLabel = async (p, t) => { await p.evaluate((x) => { const el = [...document.querySelectorAll('button')]
+  .find((y) => y.getAttribute('aria-label') === x); if (el) el.click(); }, t); await p.waitForTimeout(700); };
+export const toTrain = (p) => tapExact(p, 'Train');
+// The day, in the mode where you write it rather than do it.
+export const toEdit = async (p) => { await toTrain(p); await tapExact(p, 'Edit'); };
+export const openMonth = async (p) => { await toTrain(p); await tapLabel(p, 'Show the month'); };
+export const openBlock = async (p) => { await toTrain(p); await tapLabel(p, 'Block options'); };
