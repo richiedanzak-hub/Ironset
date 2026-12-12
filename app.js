@@ -3092,7 +3092,6 @@ function App() {
   };
   const [sel, setSel] = useState(null);
   const [showSettings, setShowSettings] = useState(false);
-  const [showPlan, setShowPlan] = useState(false);
   // A new build has been cached underneath us. Never swap it in mid-set — offer it.
   const [newBuild, setNewBuild] = useState(() => !!pwa().update);
   useEffect(() => {
@@ -3660,8 +3659,6 @@ function App() {
     denoms,
     meetDays,
     meetName,
-    plan: state.plan || {},
-    onEditPlan: () => setShowPlan(true),
     setTab,
     openDayTools,
     saveClip,
@@ -3764,16 +3761,6 @@ function App() {
     setState: setState,
     models: models,
     analysis: analysis
-  }), /*#__PURE__*/React.createElement(BlockSheet, {
-    open: showPlan,
-    onClose: () => setShowPlan(false),
-    plan: state.plan || {},
-    setPlan: p => setState(s => ({
-      ...s,
-      plan: p
-    })),
-    exNames: Object.keys(state.exercises),
-    inputMode: state.settings.inputMode
   }), !state.settings.onboarded && /*#__PURE__*/React.createElement(Onboarding, {
     unit: state.settings.unit,
     onDone: (patch, seeds, door) => {
@@ -8197,20 +8184,7 @@ function SlotCard({
       overflow: "hidden",
       textOverflow: "ellipsis"
     }
-  }, slot.ex, slot.rx && /*#__PURE__*/React.createElement("span", {
-    style: {
-      fontFamily: MONO,
-      fontSize: 8.5,
-      fontWeight: 700,
-      color: C.violet,
-      letterSpacing: "0.06em",
-      marginLeft: 7,
-      verticalAlign: "middle",
-      border: `1px solid ${tint(C.violet, 0.4)}`,
-      borderRadius: 4,
-      padding: "1px 4px"
-    }
-  }, "RX")), /*#__PURE__*/React.createElement("span", {
+  }, slot.ex), /*#__PURE__*/React.createElement("span", {
     style: {
       display: "block",
       fontFamily: MONO,
@@ -9801,745 +9775,6 @@ function ConflictSheet({
    the pre-picked answer. Asking a question you can already answer is how you
    teach someone the app is not paying attention.
 ---------------------------------------------------------------------------- */
-/* ====================== WEAK POINTS, AND WHAT FIXES THEM ===================
-   "My bench is weak" is not a diagnosis. A bench that stalls on the chest and
-   a bench that stalls two inches under lockout are two different lifts failing
-   for two different reasons, and the work that fixes one does nothing at all
-   for the other — which is how a lifter spends a year adding triceps work to a
-   press that dies at the bottom.
-
-   So the coach asks where the bar actually stops and prescribes against that
-   answer. Every movement named below is in the library under this exact name,
-   so what comes out is a block that opens in Train — not a list of suggestions
-   to go and type in yourself.                                               */
-const WEAK_POINTS = {
-  "Low-Bar Squat": [{
-    k: "hole",
-    t: "Out of the hole",
-    d: "The bottom is where it slows down or stops",
-    why: "Strength at depth, with no stretch left to spend. That is quads, plus the position that lets them work — and it is trained by starting from a dead stop down there.",
-    fix: [{
-      ex: "3ct Pause Squat",
-      sets: 3,
-      reps: 3,
-      mode: "rpe",
-      val: 7.5,
-      note: "Sit in it. Nothing bounces."
-    }, {
-      ex: "Front Squat",
-      sets: 3,
-      reps: 5,
-      mode: "rpe",
-      val: 7
-    }, {
-      ex: "Leg Press",
-      sets: 3,
-      reps: 10,
-      mode: "rir",
-      val: 2
-    }]
-  }, {
-    k: "mid",
-    t: "A few inches above parallel",
-    d: "I come out of the bottom fine, then stall",
-    why: "The hand-off from quads to hips, where the stretch has run out and the leverage has not improved yet. You train it by starting the lift at the height it fails from.",
-    fix: [{
-      ex: "Pin Squat",
-      sets: 4,
-      reps: 3,
-      mode: "rpe",
-      val: 7.5,
-      note: "Pins set where it stalls."
-    }, {
-      ex: "Box Squat",
-      sets: 4,
-      reps: 3,
-      mode: "rpe",
-      val: 7
-    }, {
-      ex: "Tempo Squat",
-      sets: 3,
-      reps: 4,
-      mode: "rpe",
-      val: 7
-    }]
-  }, {
-    k: "fold",
-    t: "Chest caves, hips shoot up",
-    d: "It turns into a good morning on the way up",
-    why: "A back that cannot hold the bar's line, not legs that cannot push. More squatting does not fix this one; holding the bar where it belongs under load does.",
-    fix: [{
-      ex: "SSB Good Morning",
-      sets: 3,
-      reps: 8,
-      mode: "rir",
-      val: 2
-    }, {
-      ex: "Safety Bar Squat",
-      sets: 3,
-      reps: 5,
-      mode: "rpe",
-      val: 7
-    }, {
-      ex: "Barbell Row",
-      sets: 4,
-      reps: 8,
-      mode: "rir",
-      val: 2
-    }]
-  }, {
-    k: "brace",
-    t: "I lose the brace",
-    d: "The air goes, or my low back rounds under",
-    why: "Trunk, not legs. A squat is only ever as heavy as what you can keep rigid between the bar and the floor, and nothing in a squat programme trains that by accident.",
-    fix: [{
-      ex: "Front Squat",
-      sets: 3,
-      reps: 5,
-      mode: "rpe",
-      val: 7
-    }, {
-      ex: "Ab Wheel",
-      sets: 3,
-      reps: 10,
-      mode: "rir",
-      val: 2
-    }, {
-      ex: "Pallof Press",
-      sets: 3,
-      reps: 12,
-      mode: "rir",
-      val: 2
-    }]
-  }],
-  "Competition Bench": [{
-    k: "chest",
-    t: "Off the chest",
-    d: "It dies the moment it touches",
-    why: "Starting strength in the press — pecs, and turning a dead bar around with none of the bounce a touch-and-go gives you.",
-    fix: [{
-      ex: "3ct Pause Bench",
-      sets: 4,
-      reps: 3,
-      mode: "rpe",
-      val: 7.5,
-      note: "Three full counts, dead still."
-    }, {
-      ex: "Spoto Press",
-      sets: 3,
-      reps: 5,
-      mode: "rpe",
-      val: 7
-    }, {
-      ex: "Dumbbell Bench",
-      sets: 3,
-      reps: 10,
-      mode: "rir",
-      val: 2
-    }]
-  }, {
-    k: "mid",
-    t: "A few inches up",
-    d: "Off the chest fine, then it stops dead",
-    why: "Where the pec hands over to the triceps, and by a distance the commonest place a bench dies. Pressing from pins at that exact height is the direct fix and there is no substitute for it.",
-    fix: [{
-      ex: "Pin Press",
-      sets: 4,
-      reps: 3,
-      mode: "rpe",
-      val: 7.5,
-      note: "Pins at the sticking point."
-    }, {
-      ex: "2-Board Press",
-      sets: 4,
-      reps: 3,
-      mode: "rpe",
-      val: 7.5
-    }, {
-      ex: "Close-Grip Bench",
-      sets: 3,
-      reps: 6,
-      mode: "rpe",
-      val: 7
-    }]
-  }, {
-    k: "lockout",
-    t: "The lockout",
-    d: "The last few inches are the grind",
-    why: "Triceps, and triceps trained heavy rather than triceps trained sore. The range you fail in is the range to overload.",
-    fix: [{
-      ex: "Close-Grip Bench",
-      sets: 4,
-      reps: 5,
-      mode: "rpe",
-      val: 7.5
-    }, {
-      ex: "3-Board Press",
-      sets: 3,
-      reps: 4,
-      mode: "rpe",
-      val: 7.5
-    }, {
-      ex: "JM Press",
-      sets: 3,
-      reps: 8,
-      mode: "rir",
-      val: 2
-    }]
-  }, {
-    k: "path",
-    t: "The bar wanders",
-    d: "It drifts, or my shoulders give out first",
-    why: "Upper back. You press off a platform you build with your back, and when that platform moves the bar follows it. This is the one bench weak point you fix by pulling.",
-    fix: [{
-      ex: "Chest-Supported Row",
-      sets: 4,
-      reps: 10,
-      mode: "rir",
-      val: 2
-    }, {
-      ex: "Face Pull",
-      sets: 3,
-      reps: 15,
-      mode: "rir",
-      val: 2
-    }, {
-      ex: "Dumbbell Bench",
-      sets: 3,
-      reps: 10,
-      mode: "rir",
-      val: 2
-    }]
-  }],
-  "Conventional Deadlift": [{
-    k: "floor",
-    t: "Off the floor",
-    d: "If it breaks the floor it is going to lock out",
-    why: "The first inch is legs and position — quads driving, lats holding the bar into you. Pulling from below the floor makes the start the hardest part of the lift instead of the easiest.",
-    fix: [{
-      ex: "Deficit Deadlift 2in",
-      sets: 3,
-      reps: 3,
-      mode: "rpe",
-      val: 7.5
-    }, {
-      ex: "Front Squat",
-      sets: 3,
-      reps: 5,
-      mode: "rpe",
-      val: 7
-    }, {
-      ex: "Snatch-Grip Deadlift",
-      sets: 3,
-      reps: 4,
-      mode: "rpe",
-      val: 7
-    }]
-  }, {
-    k: "knee",
-    t: "Mid-shin to the knee",
-    d: "It comes off the floor and stalls at the knee",
-    why: "The stretch is gone and the lockout has not arrived. Pausing in that window is the fix nothing else replaces, because nothing else makes you hold position there under load.",
-    fix: [{
-      ex: "Pause Below Knee",
-      sets: 3,
-      reps: 3,
-      mode: "rpe",
-      val: 7.5,
-      note: "Two counts, then finish it."
-    }, {
-      ex: "Romanian Deadlift",
-      sets: 3,
-      reps: 8,
-      mode: "rir",
-      val: 2
-    }, {
-      ex: "Chest-Supported Row",
-      sets: 4,
-      reps: 10,
-      mode: "rir",
-      val: 2
-    }]
-  }, {
-    k: "lockout",
-    t: "The lockout",
-    d: "It gets past my knees and I cannot finish it",
-    why: "Hips and upper back at the top. Pulling from above the sticking point lets you load the range that fails with weight you could never get off the floor.",
-    fix: [{
-      ex: "Rack Pull At Knee",
-      sets: 3,
-      reps: 3,
-      mode: "rpe",
-      val: 7.5
-    }, {
-      ex: "Hip Thrust",
-      sets: 3,
-      reps: 8,
-      mode: "rir",
-      val: 2
-    }, {
-      ex: "Barbell Shrug",
-      sets: 3,
-      reps: 10,
-      mode: "rir",
-      val: 2
-    }]
-  }, {
-    k: "round",
-    t: "My back rounds over",
-    d: "The bar moves and my spine moves with it",
-    why: "Not a strength problem in the legs. The extensors and the upper back have to hold a position the bar is actively taking away from you, and that is trained directly.",
-    fix: [{
-      ex: "Snatch-Grip Deadlift",
-      sets: 3,
-      reps: 4,
-      mode: "rpe",
-      val: 7
-    }, {
-      ex: "45-Degree Back Extension",
-      sets: 3,
-      reps: 12,
-      mode: "rir",
-      val: 2
-    }, {
-      ex: "Chest-Supported Row",
-      sets: 4,
-      reps: 10,
-      mode: "rir",
-      val: 2
-    }]
-  }, {
-    k: "grip",
-    t: "My grip goes first",
-    d: "The pull is there, the bar is not",
-    why: "Everything above the bar is fine; it is leaving your hands. This is the fastest weak point in powerlifting to fix, and the one most lifters never bother to train.",
-    fix: [{
-      ex: "Fat Grip Hold",
-      sets: 3,
-      reps: 30
-    }, {
-      ex: "Farmer's Walk",
-      sets: 3,
-      reps: 40
-    }, {
-      ex: "Dead Hang",
-      sets: 3,
-      reps: 45
-    }]
-  }],
-  "Overhead Press": [{
-    k: "start",
-    t: "Off the shoulders",
-    d: "The first few inches are the hardest",
-    why: "Front delts out of a dead-stop position, with no leg drive and no stretch to borrow from.",
-    fix: [{
-      ex: "Pause Overhead Press",
-      sets: 4,
-      reps: 3,
-      mode: "rpe",
-      val: 7.5
-    }, {
-      ex: "Z Press",
-      sets: 3,
-      reps: 6,
-      mode: "rpe",
-      val: 7
-    }, {
-      ex: "Seated Overhead Press",
-      sets: 3,
-      reps: 8,
-      mode: "rir",
-      val: 2
-    }]
-  }, {
-    k: "mid",
-    t: "At eye level",
-    d: "Past my face, then it stops",
-    why: "The worst leverage in the lift, where the bar is furthest from your midline. Pressing from pins at that height overloads it; side delts hold it there.",
-    fix: [{
-      ex: "Pin Press Overhead",
-      sets: 4,
-      reps: 3,
-      mode: "rpe",
-      val: 7.5
-    }, {
-      ex: "Dumbbell Shoulder Press",
-      sets: 3,
-      reps: 10,
-      mode: "rir",
-      val: 2
-    }, {
-      ex: "Lateral Raise",
-      sets: 3,
-      reps: 15,
-      mode: "rir",
-      val: 2
-    }]
-  }, {
-    k: "lockout",
-    t: "Overhead",
-    d: "I get it up and cannot finish or hold it",
-    why: "Triceps to finish, upper back to keep it there. An overhead press you cannot lock is usually both at once.",
-    fix: [{
-      ex: "Push Press",
-      sets: 3,
-      reps: 3,
-      mode: "rpe",
-      val: 7,
-      note: "Leg drive past the sticking point, strict to lock it."
-    }, {
-      ex: "Overhead Triceps Extension",
-      sets: 3,
-      reps: 12,
-      mode: "rir",
-      val: 2
-    }, {
-      ex: "Triceps Pushdown",
-      sets: 3,
-      reps: 15,
-      mode: "rir",
-      val: 2
-    }]
-  }, {
-    k: "shoulder",
-    t: "It drifts, or the shoulder complains",
-    d: "More a position problem than a strength one",
-    why: "Rear delts and external rotators keep the joint where the press needs it. Cheap work, and it is what keeps a presser pressing.",
-    fix: [{
-      ex: "Face Pull",
-      sets: 3,
-      reps: 15,
-      mode: "rir",
-      val: 2
-    }, {
-      ex: "Rear Delt Fly",
-      sets: 3,
-      reps: 15,
-      mode: "rir",
-      val: 2
-    }, {
-      ex: "Half-Kneeling Landmine Press",
-      sets: 3,
-      reps: 10,
-      mode: "rir",
-      val: 2
-    }]
-  }]
-};
-// Someone training for size has no sticking point to aim at, so the same slot in
-// the flow asks what they are actually chasing and fills it the same way.
-const SIZE_FOCUS = {
-  upper: {
-    t: "Chest, back and shoulders",
-    d: "The torso",
-    why: "Compound pressing and pulling at rep ranges the main lifts never visit, which is where most of the tissue gets added.",
-    fix: [{
-      ex: "Dumbbell Incline",
-      sets: 4,
-      reps: 10,
-      mode: "rir",
-      val: 1
-    }, {
-      ex: "Chest-Supported Row",
-      sets: 4,
-      reps: 12,
-      mode: "rir",
-      val: 1
-    }, {
-      ex: "Lat Pulldown",
-      sets: 3,
-      reps: 12,
-      mode: "rir",
-      val: 1
-    }]
-  },
-  lower: {
-    t: "Legs and glutes",
-    d: "Quads, hamstrings, glutes",
-    why: "Squats and pulls grow the pattern; they do not reliably grow every muscle in it. These cover what the big lifts under-train.",
-    fix: [{
-      ex: "Leg Press",
-      sets: 4,
-      reps: 12,
-      mode: "rir",
-      val: 1
-    }, {
-      ex: "Lying Leg Curl",
-      sets: 4,
-      reps: 12,
-      mode: "rir",
-      val: 1
-    }, {
-      ex: "Walking Lunge",
-      sets: 3,
-      reps: 10,
-      mode: "rir",
-      val: 2
-    }]
-  },
-  arms: {
-    t: "Arms and delts",
-    d: "The bits that never grow from the big three",
-    why: "Biceps and side delts take almost nothing from squat, bench and deadlift. If you want them, you train them directly or not at all.",
-    fix: [{
-      ex: "Barbell Curl",
-      sets: 4,
-      reps: 10,
-      mode: "rir",
-      val: 1
-    }, {
-      ex: "Rope Pushdown",
-      sets: 4,
-      reps: 12,
-      mode: "rir",
-      val: 1
-    }, {
-      ex: "Lateral Raise",
-      sets: 4,
-      reps: 15,
-      mode: "rir",
-      val: 1
-    }]
-  },
-  all: {
-    t: "All of it",
-    d: "Everywhere, evenly",
-    why: "One push, one pull, one leg movement, every session you have room for — the shortest honest answer to wanting size everywhere.",
-    fix: [{
-      ex: "Dumbbell Incline",
-      sets: 3,
-      reps: 10,
-      mode: "rir",
-      val: 1
-    }, {
-      ex: "Seated Cable Row",
-      sets: 3,
-      reps: 12,
-      mode: "rir",
-      val: 1
-    }, {
-      ex: "Leg Press",
-      sets: 3,
-      reps: 12,
-      mode: "rir",
-      val: 1
-    }]
-  }
-};
-// Things that are already complaining, and what to keep off them. Matched on the
-// movement's name, which is blunt but auditable: you can read the list and know
-// exactly what it will and will not take out.
-const LIMITS = [{
-  k: "lowback",
-  t: "Low back",
-  d: "It is the thing that always goes"
-}, {
-  k: "knee",
-  t: "Knees"
-}, {
-  k: "shoulder",
-  t: "Shoulders"
-}, {
-  k: "elbow",
-  t: "Elbows or wrists"
-}, {
-  k: "hip",
-  t: "Hips or groin"
-}];
-const LIMIT_AVOID = {
-  lowback: /good morning|deficit|snatch-grip|stiff-leg|zercher|jefferson|ghd sit-up/i,
-  knee: /sissy|hack squat|pistol|jump|step-?up|lunge|split squat/i,
-  shoulder: /behind-neck|guillotine|wide-grip bench|dip|upright row|handstand|overhead squat/i,
-  elbow: /skullcrusher|jm press|french press|tate press|close-grip/i,
-  hip: /wide-stance|sumo|adduction|copenhagen|cossack|lunge|split squat/i
-};
-// Where the lifter runs out, when they run out. Each answer changes the
-// prescription in a different direction rather than just scaling it down.
-const WALLS = [{
-  v: "joints",
-  t: "My joints",
-  d: "Elbows, knees, shoulders — the bar is what hurts"
-}, {
-  v: "systemic",
-  t: "Recovery",
-  d: "Flat for days afterwards, nothing hurts in particular"
-}, {
-  v: "time",
-  t: "Time",
-  d: "I run out of session before I run out of energy"
-}];
-
-/* Turning answers into movements. Everything here narrows a list that is already
-   correct rather than inventing one: the sticking point picks the three, the
-   equipment and the sore joints take some back out, and what survives gets sized
-   to how much work the lifter said they can actually take. */
-function prescribe(ans) {
-  if (!ans) return null;
-  const src = ans.goal === "size" ? SIZE_FOCUS[ans.focus] || null : (WEAK_POINTS[ans.weak] || []).find(p => p.k === ans.wp) || null;
-  if (!src) return null;
-  const gear = COACH_GEAR[ans.gear || "full"];
-  const limits = ans.limits || [];
-  const fits = m => !gear.has || gear.has.indexOf(equipOf(m.ex) || "bb") >= 0;
-  const sore = m => limits.some(k => LIMIT_AVOID[k] && LIMIT_AVOID[k].test(m.ex));
-  let moves = src.fix.filter(fits);
-  const safe = moves.filter(m => !sore(m));
-  /* Taking out everything that brushes a sore joint can empty the prescription
-     entirely — a bench lockout with bad elbows has almost nothing left. Two
-     movements and an honest warning beats none and a shrug. */
-  const forced = safe.length < 2 && moves.length > safe.length;
-  if (!forced) moves = safe;
-  // "My joints go first" does not mean do less. It means train the same muscle
-  // with something that is not a barbell, so the machine work goes to the front.
-  if (ans.wall === "joints") {
-    const soft = {
-      mc: 0,
-      cb: 0,
-      db: 1,
-      kb: 1,
-      bw: 2,
-      sm: 2,
-      bd: 3,
-      sp: 3,
-      sl: 3,
-      bb: 4
-    };
-    const rank = m => {
-      const e = equipOf(m.ex);
-      return soft[e] == null ? 4 : soft[e];
-    };
-    moves = moves.slice().sort((a, b) => rank(a) - rank(b));
-  }
-  if (ans.wall === "time") moves = moves.slice(0, 2);
-  const shrink = (ans.wall === "systemic" ? 1 : 0) + (ans.bw === "cut" ? 1 : 0);
-  moves = moves.slice(0, 3).map(m => ({
-    ...m,
-    sets: Math.max(2, m.sets - shrink)
-  }));
-  if (!moves.length) return null;
-  return {
-    t: src.t,
-    why: src.why,
-    moves,
-    forced,
-    shrink,
-    k: src.k,
-    lift: ans.goal === "size" ? null : ans.weak
-  };
-}
-const rxSlot = (m, rx) => {
-  const timed = TIME_MOVES.has(m.ex);
-  const mode = m.mode || "rir";
-  return {
-    id: uid(),
-    ex: m.ex,
-    metric: timed ? "time" : "reps",
-    role: "accessory",
-    sets: Math.max(1, m.sets),
-    reps: Math.max(1, m.reps),
-    mode,
-    val: clampVal(mode, m.val),
-    /* Marked as the coach's, and marked with WHAT IT WAS FOR. The flag was
-       written from the first version and never read by anything, so prescribed
-       work was indistinguishable from work you chose: you could not see what had
-       been added, why, or how to take it back out. */
-    bo: null,
-    note: m.note || "",
-    rx: true,
-    rxFor: rx ? rx.lift ? `${shortLift(rx.lift)} · ${rx.t}` : rx.t : undefined,
-    rxLift: rx && rx.lift || undefined,
-    rxK: rx && rx.k || undefined,
-    rxAt: rx ? todayStr() : undefined
-  };
-};
-/* Which days the prescription would land on. Once a week — enough to move a weak
-   point, not enough to become the block — and only a day that already trains the
-   pattern, so the work that supports the lift sits behind the lift itself.
-
-   Never a day that has already been and gone: prescribing into last Tuesday is
-   rewriting a session you trained, which matters the moment this is pointed at a
-   block already underway rather than one being generated from scratch. */
-function rxTargetDays(days, rx) {
-  if (!rx || !rx.moves || !rx.moves.length) return [];
-  const cat = rx.lift ? (libFind(rx.lift) || {}).c || null : null;
-  const today = todayStr();
-  const keys = Object.keys(days).filter(k => k >= today).sort();
-  const out = [],
-    seen = new Set();
-  for (const k of keys) {
-    const slots = days[k] || [];
-    if (!slots.length) continue;
-    if (cat && !slots.some(sl => (libFind(sl.ex) || {}).c === cat)) continue;
-    const wk = Math.floor(Math.max(0, daysBetween(keys[0], k)) / 7);
-    if (seen.has(wk)) continue;
-    seen.add(wk);
-    if (!rxNewFor(slots, rx).length) continue; // it already runs all of this
-    out.push(k);
-  }
-  return out;
-}
-// What of the prescription this day does not already have. A block that already
-// front-squats on squat day does not want a second Front Squat line under it.
-function rxNewFor(slots, rx) {
-  const have = new Set((slots || []).map(sl => sl.ex));
-  return rx.moves.filter(m => !have.has(m.ex));
-}
-function applyPrescription(days, rx) {
-  const hit = rxTargetDays(days, rx);
-  if (!hit.length) return days;
-  const out = {
-    ...days
-  };
-  for (const k of hit) out[k] = [...(days[k] || []), ...rxNewFor(days[k], rx).map(m => rxSlot(m, rx))];
-  return out;
-}
-/* What the coach currently has standing in your block, and what has come of it.
-   A prescription used to be fire-and-forget: it went in, and from that moment
-   nothing distinguished it from anything else or ever asked whether it worked. */
-function standingRx(days, state) {
-  const today = todayStr();
-  const by = {};
-  for (const k of Object.keys(days || {})) {
-    for (const sl of days[k] || []) {
-      if (!sl.rx) continue;
-      const g = by[sl.rxFor || "Weak-point work"] || (by[sl.rxFor || "Weak-point work"] = {
-        t: sl.rxFor || "Weak-point work",
-        at: sl.rxAt || null,
-        lift: sl.rxLift || null,
-        k: sl.rxK || null,
-        moves: {},
-        days: new Set(),
-        left: 0
-      });
-      if (sl.rxAt && (!g.at || sl.rxAt < g.at)) g.at = sl.rxAt;
-      g.days.add(k);
-      if (k >= today) g.left++;
-      const sets = (state.exercises[sl.ex] || {}).sets || [];
-      const ticks = Object.keys(state.ticks || {}).filter(d => (state.ticks[d] || {})[sl.ex]);
-      const m = g.moves[sl.ex] || (g.moves[sl.ex] = {
-        ex: sl.ex,
-        line: null,
-        done: 0
-      });
-      m.line = m.line || slotSummary(sl, state);
-      // Sessions, not sets: one day you did it is one day it had a chance to work.
-      m.done = new Set(sets.map(x => dateStrFromTs(x.ts)).concat(ticks)).size;
-    }
-  }
-  const out = Object.values(by).map(g => ({
-    ...g,
-    sessions: g.days.size,
-    moves: Object.values(g.moves)
-  }));
-  return out.length ? out : null;
-}
-const dropRx = (days, label) => {
-  const out = {};
-  for (const k of Object.keys(days || {})) out[k] = (days[k] || []).filter(sl => !(sl.rx && (sl.rxFor || "Weak-point work") === label));
-  return out;
-};
-// How a prescribed movement reads on a card: 3×8 @ 2 RIR, or 3×0:40 for the
-// things measured on a clock.
-const rxLine = m => TIME_MOVES.has(m.ex) ? `${m.sets}×${fmtDur(m.reps)}` : `${m.sets}×${m.reps} @ ${m.mode === "pct" ? fmt(m.val) + "%" : m.mode === "rir" ? fmt(m.val) + " RIR" : "RPE " + fmt(m.val)}`;
 const COACH_GEAR = {
   full: {
     t: "A full gym",
@@ -10576,86 +9811,6 @@ function templateGear(t) {
     for (const day of (days || []).slice(0, d)) for (const sl of day || []) need.add(equipOf(sl.ex) || "bb");
   }
   return need;
-}
-// Which lift is furthest behind, from the lifter's own numbers. Typical ratios to
-// the squat, from the usual population tables — a lift well under its share is the
-// one with room in it.
-const RATIO_OF_SQUAT = {
-  "Competition Bench": 0.72,
-  "Conventional Deadlift": 1.2,
-  "Overhead Press": 0.45
-};
-function weakestLift(models) {
-  const sq = models["Low-Bar Squat"] || models["Squat"] || models["High-Bar Squat"];
-  if (!sq || sq.e1rm == null) return null;
-  let worst = null;
-  for (const [name, share] of Object.entries(RATIO_OF_SQUAT)) {
-    const m = models[name];
-    if (!m || m.e1rm == null) continue;
-    const got = m.e1rm / sq.e1rm,
-      gap = got / share;
-    if (!worst || gap < worst.gap) worst = {
-      name,
-      gap,
-      got,
-      share
-    };
-  }
-  return worst && worst.gap < 0.95 ? worst : null;
-}
-
-/* WHERE A LIFT FAILS, READ OFF THE LIFTER'S OWN NUMBERS.
-
-   Asking "where does your squat break down?" assumes you know. Plenty of people
-   do not, and the app is holding the answer: every variation in the library
-   carries the share of the main lift it is normally worth, and the estimator has
-   already learnt the share YOURS is actually worth. A variation well under its
-   usual share is a variation exposing something, and each sticking point owns
-   one that exposes it. Pause squats far below their usual 86% of your squat
-   means the bottom. Pin squats below theirs means the mid-range. Rack pulls
-   below theirs means the lockout is not the problem — the floor is.
-
-   It only speaks when it has grounds to: a variation needs real sets behind it,
-   and being AT its usual share is evidence of nothing. */
-function diagnoseSticking(state, models, lift) {
-  const list = WEAK_POINTS[lift] || [];
-  const main = models[lift];
-  const mainL = libFind(lift);
-  if (!list.length || !main || main.e1rm == null || !mainL) return null;
-  const out = [];
-  for (const wp of list) {
-    let worst = null;
-    for (const m of wp.fix) {
-      const L = libFind(m.ex);
-      // Only a variation OF THIS LIFT says anything about where it fails. A row
-      // has no share of your squat to be behind on.
-      if (!L || L.c !== mainL.c || !L.r || L.r >= 1) continue;
-      const mm = models[m.ex];
-      const sets = (state.exercises[m.ex] || {}).sets || [];
-      if (!mm || mm.e1rm == null || sets.length < 3) continue;
-      const got = mm.e1rm / main.e1rm,
-        gap = got / L.r;
-      if (!worst || gap < worst.gap) worst = {
-        ex: m.ex,
-        gap,
-        got,
-        want: L.r,
-        n: sets.length
-      };
-    }
-    if (worst) out.push({
-      k: wp.k,
-      t: wp.t,
-      ev: worst
-    });
-  }
-  if (!out.length) return null;
-  out.sort((a, b) => a.ev.gap - b.ev.gap);
-  // Within a couple of percent of where it should be is not a weak point.
-  return out[0].ev.gap < 0.97 ? {
-    pick: out[0],
-    all: out
-  } : null;
 }
 function recommendBlocks(ans, state, models) {
   const gear = COACH_GEAR[ans.gear || "full"];
@@ -10749,37 +9904,22 @@ function recommendBlocks(ans, state, models) {
 
 // One question a screen, every one skippable. A skipped question takes a sane
 // default and the explanation says so, rather than silently guessing.
-/* The same questionnaire answers two different needs. Asked in full it picks a
-   programme and writes the lifter's weak point into it. Asked short — rxOnly —
-   it leaves the block alone and only prescribes, which is what you want when
-   there is nothing wrong with the plan except that it never addressed the one
-   thing that is actually holding a lift back. */
 function CoachSheet({
   open,
   onClose,
   state,
   models,
   onGenerate,
-  unit,
-  rxOnly,
-  onPrescribe
+  unit
 }) {
   const [ans, setAns] = useState({});
   const [step, setStep] = useState(0);
   useEffect(() => {
     if (open) {
-      setAns(rxOnly ? {
-        goal: "strength"
-      } : {});
+      setAns({});
       setStep(0);
     }
-  }, [open, rxOnly]);
-  const weak = useMemo(() => open ? weakestLift(models) : null, [open, models]);
-  // Which sticking points there are to choose between depends entirely on which
-  // lift they named, so this list is rebuilt from the answers on every render.
-  const wpList = ans.weak && WEAK_POINTS[ans.weak] || [];
-  // What the lifter's own variation history says about where that lift fails.
-  const dx = useMemo(() => open && ans.weak && ans.weak !== "none" ? diagnoseSticking(state, models, ans.weak) : null, [open, ans.weak, state, models]);
+  }, [open]);
   const QS = [{
     id: "goal",
     q: "What are you training for?",
@@ -10849,10 +9989,15 @@ function CoachSheet({
       t: g.t,
       d: g.d
     }))
-  }, {
+  },
+  /* One lift getting the frequency is a real difference between structures, so
+     this stays — as a preference about what to train, not a diagnosis of what
+     is wrong with you. */
+  {
     id: "weak",
-    q: "Which lift is furthest behind?",
+    q: "Anything you want to put first?",
     skip: a => a.goal === "size" || a.goal === "maintain",
+    sub: "Some structures give one lift the extra frequency. If one matters more this block, say which.",
     opts: [{
       v: "Low-Bar Squat",
       t: "Squat"
@@ -10867,46 +10012,9 @@ function CoachSheet({
       t: "Overhead press"
     }, {
       v: "none",
-      t: "They are all even",
-      d: "Or I would rather not say"
+      t: "All three evenly",
+      d: "The usual answer"
     }]
-  },
-  /* The branch the whole thing is for. A lift being behind says almost nothing
-     about what to do; where the bar stops says nearly everything, and the two
-     answers lead to completely different accessory work. A beginner is skipped
-     past it — at that stage the sticking point is the lift itself. */
-  {
-    id: "wp",
-    q: `Where does your ${shortLift(ans.weak || "lift")} actually break down?`,
-    sub: "The place the bar stops is what decides which accessories are worth doing. Nothing else about a weak lift does.",
-    skip: a => !wpList.length || a.level === 1,
-    opts: wpList.map(p => ({
-      v: p.k,
-      t: p.t,
-      d: p.d
-    }))
-  },
-  // Same slot in the flow, different question, for someone who is not chasing a
-  // number on the platform at all.
-  {
-    id: "focus",
-    q: "What are you chasing size on?",
-    skip: a => a.goal !== "size",
-    opts: Object.keys(SIZE_FOCUS).map(v => ({
-      v,
-      t: SIZE_FOCUS[v].t,
-      d: SIZE_FOCUS[v].d
-    }))
-  }, {
-    id: "limits",
-    q: "Anything you are working around?",
-    multi: true,
-    sub: "Tap everything that applies. I keep the accessory work off it; say nothing and I will assume nothing.",
-    opts: LIMITS.map(l => ({
-      v: l.k,
-      t: l.t,
-      d: l.d
-    }))
   }, {
     id: "vol",
     q: "How do you handle volume?",
@@ -10923,19 +10031,10 @@ function CoachSheet({
       t: "It beats me up",
       d: "I do better on less work, harder"
     }]
-  },
-  /* "It beats me up" is three different complaints wearing one coat, and they
-     want three different answers: softer implements, fewer sets, or fewer
-     movements. Worth the one extra tap to know which. */
-  {
-    id: "wall",
-    q: "When the work piles up, what goes first?",
-    skip: a => a.vol !== "low",
-    opts: WALLS
   }, {
     id: "bw",
     q: "Which way is your bodyweight going?",
-    sub: "Recovery on the way down is not recovery on the way up, and the accessory volume should know that.",
+    sub: "Recovery on the way down is not recovery on the way up, and the volume should know that.",
     opts: [{
       v: "gain",
       t: "Up",
@@ -10949,16 +10048,11 @@ function CoachSheet({
       d: "Cutting, or making weight"
     }]
   }];
-  // Four of the questions are the ones the prescription actually reads. The rest
-  // only exist to choose a template, so the short flow drops them.
-  const RX_ONLY = ["gear", "weak", "wp", "limits"];
-  const live = QS.filter(x => !(x.skip && x.skip(ans)) && (!rxOnly || RX_ONLY.indexOf(x.id) >= 0));
+  const live = QS.filter(x => !(x.skip && x.skip(ans)));
   const cur = live[step];
   const done = step >= live.length;
   // Scoring forty-five templates means building a week of each to count its sets.
-  // The short flow never shows a template, so it never pays for one.
-  const picks = useMemo(() => done && !rxOnly ? recommendBlocks(ans, state, models) : [], [done, rxOnly, ans, state, models]);
-  const rx = useMemo(() => done ? prescribe(ans) : null, [done, ans]);
+  const picks = useMemo(() => done ? recommendBlocks(ans, state, models) : [], [done, ans, state, models]);
   /* The recommended door used to be the LESS capable of the two: Programmes
      lets you set the length, move the start and look at the week before you
      commit, while this one answered ten questions and then landed a block whose
@@ -11022,96 +10116,11 @@ function CoachSheet({
       [cur.id]: had.indexOf(v) >= 0 ? had.filter(x => x !== v) : had.concat([v])
     };
   });
-
-  // The prescription, as a card. Both ways out of the questionnaire show it.
-  const rxCard = rx ? /*#__PURE__*/React.createElement("div", {
-    style: {
-      border: `1px solid ${tint(C.violet, 0.42)}`,
-      background: tint(C.violet, 0.07),
-      borderRadius: R.surface,
-      padding: 15,
-      marginBottom: 10,
-      marginTop: 4
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      ...label,
-      fontSize: 9,
-      color: C.violet,
-      marginBottom: 7
-    }
-  }, rx.lift ? `Weak point · ${shortLift(rx.lift)}` : "Size focus"), /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontWeight: 800,
-      fontSize: 15.5,
-      letterSpacing: "-0.02em"
-    }
-  }, rx.t), /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 12.5,
-      color: C.muted,
-      marginTop: 6,
-      lineHeight: 1.55
-    }
-  }, rx.why), /*#__PURE__*/React.createElement("div", {
-    style: {
-      marginTop: 13
-    }
-  }, rx.moves.map(m => /*#__PURE__*/React.createElement("div", {
-    key: m.ex,
-    style: {
-      display: "flex",
-      justifyContent: "space-between",
-      gap: 10,
-      alignItems: "baseline",
-      padding: "8px 0",
-      borderTop: `1px solid ${C.line}`
-    }
-  }, /*#__PURE__*/React.createElement("span", {
-    style: {
-      minWidth: 0
-    }
-  }, /*#__PURE__*/React.createElement("span", {
-    style: {
-      display: "block",
-      fontSize: 12.5,
-      fontWeight: 700
-    }
-  }, m.ex), m.note && /*#__PURE__*/React.createElement("span", {
-    style: {
-      display: "block",
-      fontSize: 11,
-      color: C.faint,
-      marginTop: 2
-    }
-  }, m.note)), /*#__PURE__*/React.createElement("span", {
-    style: {
-      fontFamily: MONO,
-      fontSize: 11.5,
-      color: C.muted,
-      flexShrink: 0
-    }
-  }, rxLine(m))))), /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 11,
-      color: C.faint,
-      marginTop: 11,
-      lineHeight: 1.5
-    }
-  }, "These go into one session a week", rx.lift ? `, on a day that already trains your ${shortLift(rx.lift)}` : "", ".", rx.shrink > 0 ? " Sets are pulled back a notch for what you told me about recovery." : "", " ", "Every one of them is an ordinary movement in your plan \u2014 change it, move it or bin it in Plan."), rx.forced && /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 11.5,
-      color: C.gold,
-      marginTop: 9,
-      fontWeight: 600,
-      lineHeight: 1.45
-    }
-  }, "Fair warning: almost nothing that fixes this sticking point leaves that joint alone. Start light, and swap anything that bites.")) : null;
   if (!open) return null;
   return /*#__PURE__*/React.createElement(Sheet, {
     open: open,
     onClose: onClose,
-    title: rxOnly ? done ? "What I would add" : "Fix a weak point" : done ? "What I would run" : "Build me a block"
+    title: done ? "What I would run" : "Build me a block"
   }, !done && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
     style: {
       display: "flex",
@@ -11141,39 +10150,13 @@ function CoachSheet({
       marginTop: 5,
       lineHeight: 1.5
     }
-  }, cur.sub), cur.id === "weak" && weak && /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 11.5,
-      color: C.faint,
-      marginBottom: 12,
-      lineHeight: 1.45
-    }
-  }, "Your numbers say ", shortLift(weak.name), " \u2014 it is ", Math.round(weak.got * 100), "% of your squat where ", Math.round(weak.share * 100), "% is typical."), cur.id === "wp" && dx && /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 11.5,
-      color: C.faint,
-      marginBottom: 12,
-      lineHeight: 1.45
-    }
-  }, "Your numbers say ", /*#__PURE__*/React.createElement("b", {
-    style: {
-      color: C.violet
-    }
-  }, dx.pick.t.toLowerCase()), " \u2014 your", " ", shortLift(dx.pick.ev.ex), " is ", Math.round(dx.pick.ev.got * 100), "% of your", " ", shortLift(ans.weak), " where ", Math.round(dx.pick.ev.want * 100), "% is usual, across", " ", dx.pick.ev.n, " set", dx.pick.ev.n === 1 ? "" : "s", "."), cur.id === "wp" && !dx && /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 11.5,
-      color: C.faint,
-      marginBottom: 12,
-      lineHeight: 1.45
-    }
-  }, "I would tell you which it is from your own numbers, but nothing in your log separates them yet \u2014 that needs a few sets of a paused or pin variation. Pick what it feels like; you can change it later."), /*#__PURE__*/React.createElement("div", {
+  }, cur.sub), /*#__PURE__*/React.createElement("div", {
     style: {
       height: 10
     }
   }), cur.opts.map(o => {
-    const suggested = cur.id === "weak" && weak && o.v === weak.name || cur.id === "wp" && dx && o.v === dx.pick.k;
     const on = multi ? chosen.indexOf(o.v) >= 0 : false;
-    const lit = on || suggested;
+    const lit = on;
     return /*#__PURE__*/React.createElement("button", {
       key: o.v,
       onClick: () => {
@@ -11229,13 +10212,7 @@ function CoachSheet({
         fontWeight: 800,
         fontSize: 14
       }
-    }, o.t, suggested ? /*#__PURE__*/React.createElement("span", {
-      style: {
-        color: C.red,
-        fontSize: 11,
-        marginLeft: 8
-      }
-    }, "your numbers") : null), o.d && /*#__PURE__*/React.createElement("span", {
+    }, o.t), o.d && /*#__PURE__*/React.createElement("span", {
       style: {
         display: "block",
         fontSize: 12,
@@ -11281,37 +10258,7 @@ function CoachSheet({
       padding: 0,
       marginLeft: "auto"
     }
-  }, "Skip this"))), done && rxOnly && /*#__PURE__*/React.createElement(React.Fragment, null, rxCard, !rx && /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 13,
-      color: C.muted,
-      lineHeight: 1.6
-    }
-  }, "Nothing to prescribe from that \u2014 either no lift was named, or the equipment you have cannot do any of the work that fixes it. Go back and loosen one."), /*#__PURE__*/React.createElement(Btn, {
-    kind: "primary",
-    disabled: !rx,
-    style: {
-      width: "100%",
-      minHeight: 46,
-      marginTop: 4
-    },
-    onClick: () => {
-      onPrescribe && onPrescribe(rx);
-      onClose();
-    }
-  }, "Add this to my block"), /*#__PURE__*/React.createElement("button", {
-    onClick: () => setStep(0),
-    style: {
-      background: "none",
-      border: "none",
-      color: C.faint,
-      fontWeight: 800,
-      fontSize: 11.5,
-      cursor: "pointer",
-      padding: "10px 0",
-      width: "100%"
-    }
-  }, "Change my answers")), done && !rxOnly && /*#__PURE__*/React.createElement(React.Fragment, null, !picks.length && /*#__PURE__*/React.createElement("div", {
+  }, "Skip this"))), done && /*#__PURE__*/React.createElement(React.Fragment, null, !picks.length && /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: 13,
       color: C.muted,
@@ -11353,7 +10300,7 @@ function CoachSheet({
       marginTop: 11,
       lineHeight: 1.55
     }
-  }, /*#__PURE__*/React.createElement("b", null, "Because"), " ", r.why.slice(0, 3).join(", "), ".", rx && rx.lift ? ` Your ${shortLift(rx.lift)} gets the work for ${rx.t.toLowerCase()} written into it, below.` : ans.weak && ans.weak !== "none" && !/spec/.test(r.t.id) ? ` Your ${shortLift(ans.weak)} gets the accessory work inside it rather than its own block.` : ""), r.missing && r.missing.length > 0 && /*#__PURE__*/React.createElement("div", {
+  }, /*#__PURE__*/React.createElement("b", null, "Because"), " ", r.why.slice(0, 3).join(", "), "."), r.missing && r.missing.length > 0 && /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: 11.5,
       color: C.gold,
@@ -11499,10 +10446,10 @@ function CoachSheet({
       fontSize: 13.5
     },
     onClick: () => {
-      onGenerate(r.t, plan, rx);
+      onGenerate(r.t, plan);
       onClose();
     }
-  }, "Start ", r.t.name)) : null)), rxCard, /*#__PURE__*/React.createElement("button", {
+  }, "Start ", r.t.name)) : null)), /*#__PURE__*/React.createElement("button", {
     onClick: () => setStep(0),
     style: {
       background: "none",
@@ -11886,8 +10833,6 @@ function ProgramTab({
   const [resetting, setResetting] = useState(false);
   const [libOpen, setLibOpen] = useState(false);
   const [coachOpen, setCoachOpen] = useState(false);
-  const [rxOpen, setRxOpen] = useState(false);
-  const [rxNote, setRxNote] = useState(null);
   const [picking2, setPicking2] = useState(false);
   const [dayOpen, setDayOpen] = useState(false);
   // An armed move/copy/swap waiting for you to tap its destination on the calendar.
@@ -11980,15 +10925,6 @@ function ProgramTab({
     const t = setTimeout(() => setUndo(null), 7000);
     return () => clearTimeout(t);
   }, [undo]);
-  useEffect(() => {
-    if (!rxNote) return;
-    const t = setTimeout(() => setRxNote(null), 9000);
-    return () => clearTimeout(t);
-  }, [rxNote]);
-  /* Hooks have to run on every render of this component, and the "no program
-     yet" screen returns before `days` exists — so this reads the program itself
-     rather than sitting below that return. */
-  const rxStanding = useMemo(() => standingRx(program && program.days || {}, state), [program, state.exercises, state.ticks]);
   const loggedDays = useMemo(() => {
     const m = {};
     for (const ex of Object.values(state.exercises || {})) for (const st of ex.sets) {
@@ -12437,17 +11373,7 @@ function ProgramTab({
       fontSize: 12.5
     },
     onClick: () => setCoachOpen(true)
-  }, "Build me a block"), /*#__PURE__*/React.createElement(Btn, {
-    kind: "ghost",
-    style: {
-      flex: "1 1 auto",
-      minHeight: 40,
-      fontSize: 12.5,
-      color: C.violet,
-      borderColor: tint(C.violet, 0.32)
-    },
-    onClick: () => setRxOpen(true)
-  }, "Fix a weak point")), /*#__PURE__*/React.createElement("div", {
+  }, "Build me a block")), /*#__PURE__*/React.createElement("div", {
     style: {
       display: "flex",
       alignItems: "center",
@@ -12488,96 +11414,7 @@ function ProgramTab({
       padding: 0,
       marginLeft: "auto"
     }
-  }, "Reset\u2026"))), rxNote && /*#__PURE__*/React.createElement(Callout, {
-    tone: "warn"
-  }, rxNote), rxStanding && rxStanding.map(g => {
-    const dx = g.lift ? diagnoseSticking(state, models, g.lift) : null;
-    const still = dx && g.k && dx.pick.k === g.k;
-    return /*#__PURE__*/React.createElement(Card, {
-      key: g.t,
-      accent: C.violet,
-      style: {
-        padding: "14px 15px"
-      }
-    }, /*#__PURE__*/React.createElement("div", {
-      style: {
-        ...label,
-        fontSize: 9,
-        color: C.violet,
-        marginBottom: 7
-      }
-    }, "Weak-point work"), /*#__PURE__*/React.createElement("div", {
-      style: {
-        fontWeight: 800,
-        fontSize: 14.5,
-        letterSpacing: "-0.02em"
-      }
-    }, g.t), /*#__PURE__*/React.createElement("div", {
-      style: {
-        fontSize: 11.5,
-        color: C.faint,
-        marginTop: 5
-      }
-    }, g.at ? `Added ${fmtMeetDate(g.at)} · ` : "", g.sessions, " session", g.sessions === 1 ? "" : "s", g.left ? `, ${g.left} still ahead` : ", all behind you"), /*#__PURE__*/React.createElement("div", {
-      style: {
-        marginTop: 11
-      }
-    }, g.moves.map(m => /*#__PURE__*/React.createElement("div", {
-      key: m.ex,
-      style: {
-        display: "flex",
-        justifyContent: "space-between",
-        gap: 10,
-        alignItems: "baseline",
-        padding: "7px 0",
-        borderTop: `1px solid ${C.line}`
-      }
-    }, /*#__PURE__*/React.createElement("span", {
-      style: {
-        minWidth: 0,
-        flex: 1,
-        fontSize: 12.5,
-        fontWeight: 700,
-        overflow: "hidden",
-        textOverflow: "ellipsis",
-        whiteSpace: "nowrap"
-      }
-    }, m.ex), /*#__PURE__*/React.createElement("span", {
-      style: {
-        fontFamily: MONO,
-        fontSize: 11,
-        color: C.muted,
-        flexShrink: 0
-      }
-    }, m.line), /*#__PURE__*/React.createElement("span", {
-      style: {
-        fontFamily: MONO,
-        fontSize: 11,
-        flexShrink: 0,
-        width: 54,
-        textAlign: "right",
-        color: m.done ? C.good : C.faint
-      }
-    }, m.done ? `${m.done}× done` : "not yet")))), /*#__PURE__*/React.createElement("div", {
-      style: {
-        fontSize: 11.5,
-        color: still ? C.muted : C.good,
-        marginTop: 11,
-        lineHeight: 1.5
-      }
-    }, !g.lift ? "Size work — judge it on the scale and the mirror, not on a ratio." : !dx ? g.moves.some(m => m.done) ? "Nothing in your log is behind its usual share any more. On these numbers it has done its job." : "Nothing in your log separates the sticking points yet — a few sets of these will give it something to read." : still ? `Your numbers still point here: ${shortLift(dx.pick.ev.ex)} is ${Math.round(dx.pick.ev.got * 100)}% of your ${shortLift(g.lift)}, where ${Math.round(dx.pick.ev.want * 100)}% is usual.` : `Your numbers now point at ${dx.pick.t.toLowerCase()} instead. Worth running this again.`), /*#__PURE__*/React.createElement("button", {
-      onClick: () => applyDays(dropRx(days, g.t), "Removed the weak-point work"),
-      style: {
-        background: "none",
-        border: "none",
-        color: C.faint,
-        fontWeight: 700,
-        fontSize: 11.5,
-        cursor: "pointer",
-        padding: "11px 0 0"
-      }
-    }, "Take this work back out"));
-  }), pending && /*#__PURE__*/React.createElement(Card, {
+  }, "Reset\u2026"))), pending && /*#__PURE__*/React.createElement(Card, {
     accent: C.blue,
     style: {
       padding: "12px 14px"
@@ -12846,13 +11683,10 @@ function ProgramTab({
     state: state,
     models: models,
     unit: (state.settings || {}).unit,
-    onGenerate: (tpl, opts, rx) => {
-      // The template lays down the main work; the prescription writes the
-      // lifter's own weak point underneath it before any of it is saved.
-      const built = applyPrescription(generateProgram(tpl, opts), rx);
+    onGenerate: (tpl, opts) => {
       applyDays({
         ...days,
-        ...built
+        ...generateProgram(tpl, opts)
       }, `Built ${tpl.name}`);
       setProgram(pr => ({
         ...pr,
@@ -12866,23 +11700,6 @@ function ProgramTab({
         y: d.getFullYear(),
         m: d.getMonth()
       });
-    }
-  }), /*#__PURE__*/React.createElement(CoachSheet, {
-    open: rxOpen,
-    onClose: () => setRxOpen(false),
-    state: state,
-    models: models,
-    rxOnly: true,
-    unit: (state.settings || {}).unit,
-    onPrescribe: rx => {
-      const hit = rxTargetDays(days, rx);
-      if (!hit.length) {
-        // Nothing ahead of today trains that pattern, so there is nowhere to
-        // put the work. Saying so beats an undo bar for a change that is not there.
-        setRxNote(`Nothing left in this block trains your ${shortLift(rx && rx.lift || "lift")} — ` + "plan a session for it and run this again, and the work will go in beside it.");
-        return;
-      }
-      applyDays(applyPrescription(days, rx), `Added weak-point work to ${hit.length} session${hit.length === 1 ? "" : "s"}`);
     }
   }), /*#__PURE__*/React.createElement(ProgramPicker, {
     open: picking2,
@@ -13606,8 +12423,6 @@ function TrainTab({
   denoms,
   meetDays,
   meetName,
-  plan,
-  onEditPlan,
   setTab,
   openDayTools,
   saveClip,
@@ -13682,8 +12497,6 @@ function TrainTab({
   const [showWarm, setShowWarm] = useState(false);
   const [warmOpen, setWarmOpen] = useState(null);
   const selEx = sel ? state.exercises[sel] : null;
-  const DAYK = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-  const todayPlan = (plan || {})[DAYK[(new Date(tsFromDateStr(logDate)).getDay() + 6) % 7]] || [];
   // Today's session, straight off the block. The program decides WHAT; every load
   // on this screen still comes from the estimator, so a programmed day and a
   // freestyle day are the same machinery with a different starting point.
@@ -17592,253 +16405,6 @@ function MeetSheet({
 }
 
 /* ============================== INSIGHTS ================================ */
-function BlockSheet({
-  open,
-  onClose,
-  plan,
-  setPlan,
-  exNames,
-  inputMode
-}) {
-  const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-  const [day, setDay] = useState(DAYS[Math.max(0, (new Date().getDay() + 6) % 7)]);
-  const items = plan[day] || [];
-  const upd = next => setPlan({
-    ...plan,
-    [day]: next
-  });
-  const rir = inputMode === "rir";
-  return /*#__PURE__*/React.createElement(Sheet, {
-    open: open,
-    onClose: onClose,
-    title: "Weekly plan"
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 12,
-      color: C.faint,
-      marginBottom: 12,
-      lineHeight: 1.5
-    }
-  }, "Set each day's lifts and targets once. On that day, Train opens pre-loaded \u2014 the engine still computes every load live."), /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: "flex",
-      gap: 5,
-      flexWrap: "wrap",
-      marginBottom: 14
-    }
-  }, DAYS.map(d => /*#__PURE__*/React.createElement(Chip, {
-    key: d,
-    active: d === day,
-    onClick: () => setDay(d)
-  }, d, (plan[d] || []).length ? ` ·${(plan[d] || []).length}` : ""))), items.map((it, i) => /*#__PURE__*/React.createElement(Card, {
-    key: i,
-    style: {
-      marginBottom: 10,
-      padding: 13
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: "flex",
-      justifyContent: "space-between",
-      alignItems: "center",
-      marginBottom: 10
-    }
-  }, /*#__PURE__*/React.createElement("select", {
-    value: it.name,
-    onChange: e => upd(items.map((x, j) => j === i ? {
-      ...x,
-      name: e.target.value
-    } : x)),
-    style: {
-      background: "#0F1216",
-      border: `1px solid ${C.line2}`,
-      borderRadius: 9,
-      color: C.text,
-      fontFamily: SANS,
-      fontWeight: 700,
-      fontSize: 13.5,
-      padding: "8px 10px",
-      outline: "none",
-      maxWidth: "72%"
-    }
-  }, exNames.map(n => /*#__PURE__*/React.createElement("option", {
-    key: n,
-    value: n
-  }, n))), /*#__PURE__*/React.createElement("button", {
-    onClick: () => upd(items.filter((_, j) => j !== i)),
-    style: {
-      background: "none",
-      border: "none",
-      color: C.faint,
-      cursor: "pointer",
-      padding: 4
-    }
-  }, /*#__PURE__*/React.createElement(X, {
-    size: 16
-  }))), /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: "flex",
-      gap: 10,
-      flexWrap: "wrap"
-    }
-  }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 10.5,
-      color: C.muted,
-      marginBottom: 5,
-      fontWeight: 700
-    }
-  }, "Reps"), /*#__PURE__*/React.createElement(Stepper, {
-    value: it.reps,
-    min: 1,
-    max: 20,
-    onChange: v => upd(items.map((x, j) => j === i ? {
-      ...x,
-      reps: v
-    } : x))
-  })), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 10.5,
-      color: C.muted,
-      marginBottom: 5,
-      fontWeight: 700
-    }
-  }, rir ? "RIR" : "RPE"), /*#__PURE__*/React.createElement(Stepper, {
-    value: rir ? 10 - it.rpe : it.rpe,
-    rungs: effortRungs(rir ? "rir" : "rpe"),
-    format: v => effortDigits(v, rir ? "rir" : "rpe"),
-    onChange: v => upd(items.map((x, j) => j === i ? {
-      ...x,
-      rpe: rir ? 10 - v : v
-    } : x))
-  }))), /*#__PURE__*/React.createElement("div", {
-    style: {
-      height: 1,
-      background: C.line,
-      margin: "13px -13px"
-    }
-  }), /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: "flex",
-      justifyContent: "space-between",
-      alignItems: "center"
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 10.5,
-      color: C.muted,
-      fontWeight: 700,
-      textTransform: "uppercase",
-      letterSpacing: "0.1em"
-    }
-  }, "Back-offs"), /*#__PURE__*/React.createElement("button", {
-    onClick: () => upd(items.map((x, j) => j === i ? x.bo ? {
-      ...x,
-      bo: null
-    } : {
-      ...x,
-      bo: {
-        sets: 2,
-        reps: 5,
-        rpe: 7
-      }
-    } : x)),
-    style: {
-      background: "none",
-      border: "none",
-      color: C.red,
-      fontWeight: 800,
-      fontSize: 11.5,
-      cursor: "pointer",
-      padding: 0
-    }
-  }, it.bo ? "Remove" : "+ Add")), it.bo && /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: "flex",
-      gap: 10,
-      flexWrap: "wrap",
-      marginTop: 9
-    }
-  }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 10.5,
-      color: C.muted,
-      marginBottom: 5,
-      fontWeight: 700
-    }
-  }, "Sets"), /*#__PURE__*/React.createElement(Stepper, {
-    value: it.bo.sets,
-    min: 1,
-    max: 8,
-    onChange: v => upd(items.map((x, j) => j === i ? {
-      ...x,
-      bo: {
-        ...x.bo,
-        sets: v
-      }
-    } : x))
-  })), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 10.5,
-      color: C.muted,
-      marginBottom: 5,
-      fontWeight: 700
-    }
-  }, "Reps"), /*#__PURE__*/React.createElement(Stepper, {
-    value: it.bo.reps,
-    min: 1,
-    max: 20,
-    onChange: v => upd(items.map((x, j) => j === i ? {
-      ...x,
-      bo: {
-        ...x.bo,
-        reps: v
-      }
-    } : x))
-  })), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 10.5,
-      color: C.muted,
-      marginBottom: 5,
-      fontWeight: 700
-    }
-  }, rir ? "RIR" : "RPE"), /*#__PURE__*/React.createElement(Stepper, {
-    value: rir ? 10 - it.bo.rpe : it.bo.rpe,
-    rungs: effortRungs(rir ? "rir" : "rpe"),
-    format: v => effortDigits(v, rir ? "rir" : "rpe"),
-    onChange: v => upd(items.map((x, j) => j === i ? {
-      ...x,
-      bo: {
-        ...x.bo,
-        rpe: rir ? 10 - v : v
-      }
-    } : x))
-  }))))), exNames.length > 0 && /*#__PURE__*/React.createElement(Btn, {
-    kind: "solid",
-    style: {
-      width: "100%",
-      marginTop: 4
-    },
-    onClick: () => upd([...items, {
-      name: exNames[0],
-      reps: 3,
-      rpe: 8
-    }])
-  }, "+ Add lift to ", day), items.length > 0 && /*#__PURE__*/React.createElement("button", {
-    onClick: () => upd([]),
-    style: {
-      display: "block",
-      margin: "12px auto 0",
-      background: "none",
-      border: "none",
-      color: C.faint,
-      fontSize: 12,
-      fontWeight: 700,
-      cursor: "pointer"
-    }
-  }, "Clear ", day));
-}
-
 // Continuous freshness color: red-orange when badly depleted, through amber, into
 // green as capacity returns — anchored to the app palette so 98% and 82% never read
 // the same. `dim` darkens for the gradient's left edge.
