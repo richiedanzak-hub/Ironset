@@ -5935,17 +5935,20 @@ function Onboarding({
       ...c,
       _seeded: collected
     }));
-    setStep("door");
+    setStep("goal");
   };
   // Where someone lands matters more than anything else in this flow. Forty-five
   // structures exist and nobody could find them; a recommender exists and nobody
   // knew to ask. So the last screen is three doors rather than a feature tour,
   // which is the one piece of teaching in this app that was never attached to a
   // decision — and the only one nobody has ever mentioned.
-  const leave = door => onDone({
-    ...chosen,
-    _door: undefined
-  }, chosen._seeded || [], door);
+  // Only real settings go into settings. The scratch keys this flow carries
+  // between screens were being written to storage and kept there forever.
+  const leave = door => {
+    const patch = {};
+    for (const k of Object.keys(chosen)) if (k[0] !== "_") patch[k] = chosen[k];
+    onDone(patch, chosen._seeded || [], door);
+  };
   const anySeed = Object.keys(seeds).some(n => seeds[n].some(r => isFinite(parseFloat(r.weight)) && parseFloat(r.weight) > 0));
   const lbl = {
     fontSize: 10.5,
@@ -6030,7 +6033,51 @@ function Onboarding({
       fontWeight: 700,
       cursor: "pointer"
     }
-  }, "\u2190 Back")) : step === "door" ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+  }, "\u2190 Back")) : step === "goal" ?
+  /*#__PURE__*/
+  /* The one question the app cannot work out for you. Everything it
+     surfaces — what leads the dashboard, what the headline number
+     counts, which lifts readiness names first — hangs off the answer,
+     and before this it was guessed and buried in a settings sheet. */
+  React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+    style: {
+      textAlign: "center",
+      color: C.muted,
+      fontSize: 13.5,
+      margin: "8px 0 22px",
+      lineHeight: 1.5
+    }
+  }, "What are you trying to improve? You can change it any time."), opt("The big three", "Squat, bench and deadlift. The dashboard leads with your total.", () => setStep("door"), C.red), opt("Everything I train", "Every main lift, equal billing — and lifts you add later join on their own.", () => {
+    setChosen(c => ({
+      ...c,
+      focus: FOCUS_ALL
+    }));
+    setStep("door");
+  }, C.blue), /*#__PURE__*/React.createElement("div", {
+    style: {
+      textAlign: "center",
+      color: C.faint,
+      fontSize: 12.5,
+      margin: "6px 0 11px",
+      lineHeight: 1.5
+    }
+  }, "Or one lift in particular \u2014 it becomes the star of the whole screen."), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      gap: 7,
+      flexWrap: "wrap",
+      justifyContent: "center"
+    }
+  }, LIFTS.map(n => /*#__PURE__*/React.createElement(Chip, {
+    key: n,
+    onClick: () => {
+      setChosen(c => ({
+        ...c,
+        focus: [n]
+      }));
+      setStep("door");
+    }
+  }, n)))) : step === "door" ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
     style: {
       textAlign: "center",
       color: C.muted,

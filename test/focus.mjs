@@ -117,3 +117,34 @@ const BASE = {unit:'lb',round:5,bar:45,inputMode:'rpe',sex:'male',trainingMode:'
 }
 
 console.log(F ? 'FAILS ' + F : 'ALL PASS');
+
+/* ---- 6. A new lifter is asked, rather than having it guessed and buried ---- */
+{
+  const { b, p, errs } = await open(null);          // cold install, real onboarding
+  await p.waitForTimeout(700);
+  /* The onboarding is an overlay, so the whole app sits behind it in the DOM
+     with its own "Overhead Press" button. The modal's copy comes last. */
+  const pick = async (re) => { const hit = await p.evaluate((src) => { const rx = new RegExp(src);
+    const el = [...document.querySelectorAll('button')].filter((x) => rx.test(x.textContent.trim())).pop();
+    if (el) { el.click(); return true; } return false; }, re); await p.waitForTimeout(500); return hit; };
+  say(await pick('^RPE-based'), 'onboarding starts on how you train');
+  say(await pick('^Skip|^Continue|^Looks good|^Done'), 'past the optional head start');
+  const g = await body(p);
+  say(/What are you trying to improve/i.test(g), 'and then it asks what you are working on');
+  say(/The big three/.test(g) && /Everything I train/.test(g) && /Overhead Press/.test(g),
+    'offering the three, everything, or one lift');
+  say(await pick('^Overhead Press$'), 'picking one lift');
+  await p.waitForTimeout(400);
+  say(/Where do you want to start/i.test(await body(p)), 'and the flow carries on to the last screen');
+  await pick('^Just log');
+  await p.waitForTimeout(900);
+  const st = await store(p);
+  say(JSON.stringify(st.settings.focus) === '["Overhead Press"]',
+    'the answer is saved: ' + JSON.stringify(st.settings.focus));
+  // The scratch keys this flow carries between screens must not land in settings.
+  say(!Object.keys(st.settings).some((k) => k[0] === '_'),
+    'and no scratch keys leaked into settings: ' + Object.keys(st.settings).filter((k) => k[0] === '_').join(','));
+  if (errs.length) { F++; console.log('  ' + errs[0].slice(0, 200)); }
+  await b.close();
+}
+console.log(F ? 'TOTAL FAILS ' + F : 'ALL PASS (final)');
