@@ -7,10 +7,19 @@ const body = (p) => p.evaluate(() => document.body.innerText);
 const store = (p) => p.evaluate(() => JSON.parse(localStorage.getItem('lift-weight-suggester-v1')));
 const tap = async (p, t) => { await p.evaluate((x) => { const el = [...document.querySelectorAll('button')]
   .filter((y) => y.textContent.trim() === x).pop(); if (el) el.click(); }, t); await p.waitForTimeout(900); };
-const tapDay = async (p, off) => { await p.evaluate((n) => { const d = new Date(); d.setDate(d.getDate()+n);
-  const ds = d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
-  const el = document.querySelector(`[data-date="${ds}"]`); if (el) el.click(); }, off);
-  await p.waitForTimeout(800); };
+/* A day a few off from today may be in next week, which the strip does not show.
+   Open the month grid when the strip cannot reach it. */
+const tapDay = async (p, off) => {
+  const hit = (n) => p.evaluate((k) => { const d = new Date(); d.setDate(d.getDate()+k);
+    const ds = d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+    const el = document.querySelector(`[data-date="${ds}"]`); if (el) { el.click(); return true; } return false; }, n);
+  if (await hit(off)) { await p.waitForTimeout(800); return; }
+  await p.evaluate(() => { const el = [...document.querySelectorAll('button')]
+    .find((x) => x.getAttribute('aria-label') === 'Show the month'); if (el) el.click(); });
+  await p.waitForTimeout(600);
+  await hit(off);
+  await p.waitForTimeout(800);
+};
 
 const SEED = (prog) => new Function(`
   const now = Date.now(), DAY = 864e5;

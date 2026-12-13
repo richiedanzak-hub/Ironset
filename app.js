@@ -197,6 +197,17 @@ function loadState() {
         }
       };
       if (st.program) st.program = migrateProgram(st.program);
+      /* "Which lifts get a card" and "which lifts make my total" were two settings
+         asking one question — what are you actually working on — and answering it
+         twice meant they could disagree. Whichever was set carries over. */
+      const S0 = st.settings;
+      if (S0.focus === undefined) {
+        const pick = Array.isArray(S0.totalLifts) && S0.totalLifts.length ? S0.totalLifts : Array.isArray(S0.dashLifts) && S0.dashLifts.length ? S0.dashLifts : undefined;
+        if (pick) st.settings = {
+          ...S0,
+          focus: pick
+        };
+      }
       return st;
     }
   } catch (e) {}
@@ -547,12 +558,13 @@ function sessionForDay(state, models, dateStr) {
 
    Now: only lifts you have actually logged are eligible, and among those the
    one you trained most recently wins, ties broken by how much of it there is.
-   And because that is still a guess, it is only the default — settings.totalLifts
-   names them outright, and the app says which three it used either way. */
-function pickTotalLifts(state, models, mains) {
-  const named = (state.settings || {}).totalLifts || null;
+
+   This is the COMPETITION total and nothing else reads it as a preference: what
+   the lifter is working on is its own answer, below. DOTS and meet attempts need
+   a real squat, bench and deadlift, so they keep asking this question even when
+   the lifter's goal is a front squat. */
+function pickSBD(state, models, mains) {
   const live = n => models[n] && models[n].e1rm != null;
-  if (named && named.length) return named.filter(live);
   const trained = n => {
     const sets = (state.exercises[n] || {}).sets || [];
     if (!sets.length || !live(n)) return null;
@@ -566,6 +578,50 @@ function pickTotalLifts(state, models, mains) {
   const out = [bestFor("squat"), bestFor("bench"), bestFor("deadlift")].filter(Boolean).map(x => x.n);
   // A total is three lifts. Two is not a total, and guessing at one would be worse.
   return out.length === 3 ? out : [];
+}
+
+/* WHAT YOU ARE WORKING ON.
+
+   The app used to assume the answer: three lifts, a total, and a front page that
+   gave every main lift the same billing. That is right for a powerlifter and
+   wrong for anyone whose goal is an overhead press, or a front squat, or
+   pull-ups — they got a blank total and a dashboard about lifts they do not care
+   about.
+
+   One answer now drives the dashboard, the total, the readiness list and the
+   order the insights come in. Unset, the app guesses exactly as it always did.
+   "all" means every main lift, equally. A list means those lifts, in that order,
+   and the first one is the star. */
+const FOCUS_ALL = "all";
+function focusOf(state, models) {
+  const ex = state.exercises || {};
+  const mains = Object.keys(ex).filter(n => !ex[n].parent && !isAccessory(n, state));
+  const live = n => models && models[n] && models[n].e1rm != null;
+  const raw = (state.settings || {}).focus;
+  if (Array.isArray(raw) && raw.length) {
+    const lifts = raw.filter(n => ex[n]);
+    if (lifts.length) return {
+      lifts,
+      mode: "picked",
+      named: true,
+      mains
+    };
+  }
+  if (raw === FOCUS_ALL) return {
+    lifts: mains,
+    mode: "all",
+    named: true,
+    mains
+  };
+  // Never answered. The three that make a total if they are all there, and
+  // otherwise everything with a number against it.
+  const guess = pickSBD(state, models, mains);
+  return {
+    lifts: guess.length === 3 ? guess : mains.filter(live),
+    mode: "auto",
+    named: false,
+    mains
+  };
 }
 function analyze(state, models, unit) {
   const ex = state.exercises;
@@ -590,12 +646,18 @@ function analyze(state, models, unit) {
     detail
   });
 
-  // projected total + per-lift estimates
-  const named = !!((state.settings || {}).totalLifts || []).length;
-  const totalNames = pickTotalLifts(state, models, mains);
-  // The three the total is built from, by name, for the reads that compare them.
-  const [S, B, D] = totalNames.length === 3 ? totalNames : [null, null, null];
-  const parts = mains.filter(n => models[n] && models[n].e1rm != null).map(n => {
+  /* THE HEADLINE NUMBER is whatever the lifter is working on. Three lifts make a
+     total; one lift is just that lift, and calling a single overhead press a
+     "total" was the old shape of this code showing through. */
+  const focus = focusOf(state, models);
+  const live = n => models[n] && models[n].e1rm != null;
+  const totalNames = focus.lifts.filter(live);
+  const sumOf = ns => ns.reduce((a, n) => a + models[n].e1rm, 0);
+  const deltaOf = ns => ns.reduce((acc, n) => {
+    const a = valueAt(models[n].points, now - 30 * DAY);
+    return acc + (a != null ? models[n].e1rm - a : 0);
+  }, 0);
+  const parts = mains.filter(live).map(n => {
     const m = models[n];
     const ago = valueAt(m.points, now - 30 * DAY);
     return {
@@ -605,17 +667,19 @@ function analyze(state, models, unit) {
       counts: totalNames.indexOf(n) >= 0
     };
   });
-  let total = null,
-    totalDelta = null;
-  // Naming them yourself means whatever you named, however many. Guessing means
-  // all three or nothing.
-  if (totalNames.length && (named || totalNames.length === 3)) {
-    total = totalNames.reduce((a, n) => a + models[n].e1rm, 0);
-    totalDelta = totalNames.reduce((acc, n) => {
-      const a = valueAt(models[n].points, now - 30 * DAY);
-      return acc + (a != null ? models[n].e1rm - a : 0);
-    }, 0);
-  }
+  const total = totalNames.length ? sumOf(totalNames) : null;
+  const totalDelta = totalNames.length ? deltaOf(totalNames) : null;
+  /* The competition total is a different question and keeps its own answer. A
+     lifter whose whole goal is a front squat still has a DOTS score, and it is
+     not computed off a front squat. */
+  const compNames = pickSBD(state, models, mains);
+  const comp = compNames.length === 3 ? {
+    names: compNames,
+    total: sumOf(compNames),
+    delta: deltaOf(compNames)
+  } : null;
+  // The three the reads compare against, when there are three.
+  const [S, B, D] = compNames.length === 3 ? compNames : [null, null, null];
   for (const M of mains) {
     const m = models[M];
     if (!m || m.e1rm == null) continue;
@@ -696,7 +760,15 @@ function analyze(state, models, unit) {
     watch: 2,
     note: 3
   };
-  out.sort((a, b) => rank[a.sev] - rank[b.sev]);
+  /* An insight about a lift you are not working on is still true and still worth
+     less than one about the lift you are. Severity first, then whether it is
+     about your focus — so "bench slipping" outranks "bench trending up", and
+     among equals the lift you came here for comes first. */
+  const fRank = x => {
+    const i = totalNames.indexOf(String(x.id).split("|")[0]);
+    return i < 0 ? 99 : i;
+  };
+  out.sort((a, b) => rank[a.sev] - rank[b.sev] || fRank(a) - fRank(b));
   const big = {
     squat: S ? {
       name: S,
@@ -715,6 +787,8 @@ function analyze(state, models, unit) {
     total,
     totalDelta,
     totalNames,
+    focus,
+    comp,
     parts,
     insights: out.slice(0, 8),
     big,
@@ -2137,19 +2211,7 @@ function shortLift(name) {
   n = n.trim();
   return n.length > 15 ? n.slice(0, 14).trimEnd() + "…" : n;
 }
-function Grid2({
-  children,
-  style
-}) {
-  return /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: "grid",
-      gridTemplateColumns: "1fr 1fr",
-      gap: 11,
-      ...style
-    }
-  }, children);
-}
+
 // tiny trend line for stat tiles
 function Spark({
   points,
@@ -2399,175 +2461,7 @@ function ArcGauge({
 }
 
 // The workhorse: a figure, its unit, its name, and optionally the shape behind it.
-function StatTile({
-  value,
-  unit,
-  label,
-  color = C.red,
-  spark,
-  bars,
-  barLabels,
-  segments,
-  sub,
-  action,
-  onClick,
-  style
-}) {
-  /* A tile that opens something has to say so. It cannot be a <button>: the share
-     control sits inside it, and a button inside a button is invalid markup that
-     breaks the inner one. So it carries the role, the tab stop and the keyboard
-     itself — which is what a screen reader and a keyboard were missing here. */
-  const act = onClick ? {
-    role: "button",
-    tabIndex: 0,
-    "aria-label": label,
-    onKeyDown: e => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        onClick(e);
-      }
-    }
-  } : {};
-  return /*#__PURE__*/React.createElement("div", _extends({
-    onClick: onClick
-  }, act, {
-    style: {
-      position: "relative",
-      overflow: "hidden",
-      background: G.card,
-      border: `1px solid ${C.line}`,
-      borderRadius: R.surface,
-      padding: "14px 15px 13px",
-      cursor: onClick ? "pointer" : undefined,
-      boxShadow: ELEV,
-      minWidth: 0,
-      ...style
-    }
-  }), /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: "flex",
-      alignItems: "center",
-      gap: 7,
-      marginBottom: 9
-    }
-  }, /*#__PURE__*/React.createElement("span", {
-    style: {
-      width: 6,
-      height: 6,
-      borderRadius: 99,
-      background: color,
-      flexShrink: 0,
-      boxShadow: `0 0 8px ${tint(color, 0.8)}`
-    }
-  }), /*#__PURE__*/React.createElement("span", {
-    style: {
-      ...label2,
-      color: C.muted,
-      minWidth: 0,
-      flex: 1,
-      overflow: "hidden",
-      textOverflow: "ellipsis",
-      whiteSpace: "nowrap"
-    }
-  }, label), action), /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: "flex",
-      alignItems: "baseline",
-      gap: 4
-    }
-  }, /*#__PURE__*/React.createElement("span", {
-    style: {
-      fontFamily: MONO,
-      fontWeight: 700,
-      fontSize: 26,
-      letterSpacing: "-0.03em",
-      lineHeight: 1
-    }
-  }, value), unit && /*#__PURE__*/React.createElement("span", {
-    style: {
-      fontSize: 11.5,
-      color: C.muted,
-      fontWeight: 600
-    }
-  }, unit)), sub && /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 11,
-      color: C.faint,
-      marginTop: 5,
-      lineHeight: 1.4
-    }
-  }, sub), bars && /*#__PURE__*/React.createElement("div", {
-    style: {
-      marginTop: 10
-    }
-  }, /*#__PURE__*/React.createElement(MiniBars, {
-    values: bars,
-    color: color,
-    labels: barLabels,
-    h: 28
-  })), segments && segments.length > 0 && (() => {
-    const tot = segments.reduce((a, x) => a + (x.value || 0), 0) || 1;
-    return /*#__PURE__*/React.createElement("div", {
-      style: {
-        marginTop: 11
-      }
-    }, /*#__PURE__*/React.createElement("div", {
-      style: {
-        display: "flex",
-        gap: 2,
-        height: 5,
-        borderRadius: 3,
-        overflow: "hidden"
-      }
-    }, segments.map((x, i) => /*#__PURE__*/React.createElement("div", {
-      key: i,
-      style: {
-        flex: `${Math.max(0.02, (x.value || 0) / tot)}`,
-        background: x.color,
-        borderRadius: 2,
-        transition: "flex .4s ease"
-      }
-    }))), /*#__PURE__*/React.createElement("div", {
-      style: {
-        display: "flex",
-        gap: 8,
-        marginTop: 7,
-        overflow: "hidden"
-      }
-    }, segments.map((x, i) => /*#__PURE__*/React.createElement("span", {
-      key: i,
-      style: {
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 4,
-        flexShrink: 0,
-        fontSize: 9,
-        color: C.faint,
-        fontFamily: MONO,
-        fontWeight: 600,
-        whiteSpace: "nowrap"
-      }
-    }, /*#__PURE__*/React.createElement("span", {
-      style: {
-        width: 5,
-        height: 5,
-        borderRadius: 99,
-        background: x.color
-      }
-    }), x.short))));
-  })(), spark && spark.length > 1 && /*#__PURE__*/React.createElement("div", {
-    style: {
-      margin: "10px -15px -13px",
-      opacity: 0.95
-    }
-  }, /*#__PURE__*/React.createElement(Spark, {
-    points: spark,
-    color: color,
-    h: 38
-  })));
-}
 
-// legend / filter pill
 function Tag({
   color,
   children,
@@ -6307,10 +6201,12 @@ function TotalSheet({
   const names = analysis && analysis.totalNames || [];
   const total = analysis && analysis.total;
   const parts = (analysis && analysis.parts || []).filter(p => names.indexOf(p.name) >= 0);
+  // One lift is not a total, and the sheet should not insist that it is.
+  const one = names.length === 1 ? names[0] : null;
   return /*#__PURE__*/React.createElement(Sheet, {
     open: open,
     onClose: onClose,
-    title: "Projected total"
+    title: one ? one : "Projected total"
   }, /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: 13,
@@ -6318,7 +6214,7 @@ function TotalSheet({
       lineHeight: 1.6,
       marginBottom: 14
     }
-  }, names.length ? /*#__PURE__*/React.createElement(React.Fragment, null, "These ", names.length === 3 ? "three" : names.length, " added together \u2014 each estimate built from the sets you have logged, weighted toward your hardest and most recent work.") : /*#__PURE__*/React.createElement(React.Fragment, null, "Nothing is being added up yet. A total wants a squat, a bench and a deadlift with sets against them \u2014 or you can name whichever lifts you want counted.")), parts.map(p => {
+  }, one ? /*#__PURE__*/React.createElement(React.Fragment, null, "Your estimated one-rep max, built from the sets you have logged \u2014 weighted toward your hardest and most recent work.") : names.length ? /*#__PURE__*/React.createElement(React.Fragment, null, "These ", names.length === 3 ? "three" : names.length, " added together \u2014 each estimate built from the sets you have logged, weighted toward your hardest and most recent work.") : /*#__PURE__*/React.createElement(React.Fragment, null, "Nothing is being added up yet. Choose the lifts you are working on and they are what this counts.")), parts.map(p => {
     const m = models[p.name],
       pts = m ? m.points : [];
     let then = null;
@@ -6577,6 +6473,10 @@ function ReadinessSheet({
    nothing else. Rather than guess once and make everyone live with it, the
    stack is a list you can reorder and switch off.                           */
 const DASH_CARDS = [{
+  k: "stats",
+  t: "What you're working on",
+  d: "Your lifts, your number, and the week's load"
+}, {
   k: "readiness",
   t: "Readiness",
   d: "The recovery ring, and how fresh each lift is"
@@ -6584,10 +6484,6 @@ const DASH_CARDS = [{
   k: "checkin",
   t: "Today's check-in",
   d: "Sleep, stress and kit, as one number"
-}, {
-  k: "stats",
-  t: "Total and 7-day load",
-  d: "The two headline figures"
 }, {
   k: "maxes",
   t: "Estimated maxes",
@@ -6683,8 +6579,23 @@ function CustomizeSheet({
   const toggleCard = k => set("cardsOff", off.indexOf(k) >= 0 ? off.filter(x => x !== k) : off.concat([k]));
   // Busiest first: the lift you train most is the one you are looking for.
   const mains = Object.keys(state.exercises).filter(n => !state.exercises[n].parent && !isAccessory(n, state)).sort((a, b) => state.exercises[b].sets.length - state.exercises[a].sets.length || a.localeCompare(b));
-  const auto = !(S.totalLifts || []).length;
-  const counts = analysis && analysis.totalNames || [];
+  /* ONE QUESTION. "Which lifts get a card" and "which lifts make my total" were
+     two settings asking the same thing, which meant they could disagree with
+     each other about what you care about. */
+  const FO = analysis && analysis.focus || {
+    lifts: [],
+    named: false,
+    mode: "auto"
+  };
+  const focusSel = FO.lifts || [];
+  const allOn = S.focus === FOCUS_ALL;
+  const toggleFocus = n => {
+    const base = allOn ? mains : focusSel;
+    const next = base.indexOf(n) >= 0 ? base.filter(x => x !== n) : base.concat([n]);
+    // Everything selected is "all of it", which keeps following you as you add
+    // lifts instead of freezing today's list.
+    set("focus", !next.length ? null : next.length >= mains.length ? FOCUS_ALL : next);
+  };
   const head = {
     ...label,
     fontSize: 10,
@@ -6786,15 +6697,6 @@ function CustomizeSheet({
       }
     }, k ? `${k} set${k === 1 ? "" : "s"}` : "never logged"));
   }));
-  const dashSel = S.dashLifts && S.dashLifts.length ? S.dashLifts : mains;
-  const toggleDash = n => {
-    const next = dashSel.indexOf(n) >= 0 ? dashSel.filter(x => x !== n) : dashSel.concat([n]);
-    // Everything selected is the same as no filter at all, and storing it as no
-    // filter means a lift added later shows up instead of being silently left out.
-    set("dashLifts", next.length && next.length < mains.length ? next : null);
-  };
-  const totSel = auto ? counts : S.totalLifts;
-  const toggleTotal = n => set("totalLifts", totSel.indexOf(n) >= 0 ? totSel.filter(x => x !== n) : totSel.concat([n]));
   return /*#__PURE__*/React.createElement(Sheet, {
     open: open,
     onClose: onClose,
@@ -6973,28 +6875,41 @@ function CustomizeSheet({
     style: note
   }, S.chartZero ? "Every chart starts at zero. Honest about proportion, and flat-looking when the change is small." : "Charts zoom to the range they cover, so ten pounds across a block is visible. Good for reading progress, easy to mistake for a cliff."), rule, /*#__PURE__*/React.createElement("div", {
     style: head
-  }, "Lifts on the dashboard"), /*#__PURE__*/React.createElement("div", {
+  }, "What you\u2019re working on"), /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: 11.5,
       color: C.faint,
       lineHeight: 1.5,
       marginBottom: 10
     }
-  }, "Which lifts get a card and a line on the trend. Everything you log is still in History."), lifts(dashSel, toggleDash, "Nothing logged yet."), rule, /*#__PURE__*/React.createElement("div", {
-    style: head
-  }, "Lifts in your total"), /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 11.5,
-      color: C.faint,
-      lineHeight: 1.5,
-      marginBottom: 10
-    }
-  }, auto ? counts.length ? /*#__PURE__*/React.createElement(React.Fragment, null, "Picked for you: ", /*#__PURE__*/React.createElement("b", {
+  }, !FO.named ? focusSel.length ? /*#__PURE__*/React.createElement(React.Fragment, null, "Picked for you: ", /*#__PURE__*/React.createElement("b", {
     style: {
       color: C.text
     }
-  }, counts.join(", ")), " \u2014 the squat, bench and deadlift you have trained most recently. Tap to name them yourself.") : /*#__PURE__*/React.createElement(React.Fragment, null, "Nothing is being added up yet. A total needs a squat, a bench and a deadlift with sets against them \u2014 or name whichever lifts you want counted.") : /*#__PURE__*/React.createElement(React.Fragment, null, "You picked these. They are what the projected total adds up.")), lifts(totSel, toggleTotal, "Nothing logged yet."), !auto && /*#__PURE__*/React.createElement("button", {
-    onClick: () => set("totalLifts", null),
+  }, focusSel.join(", ")), ". Tap to say it yourself \u2014 one lift, three, or all of them.") : /*#__PURE__*/React.createElement(React.Fragment, null, "Nothing picked yet. Choose the lifts you are actually trying to improve.") : allOn ? /*#__PURE__*/React.createElement(React.Fragment, null, "Everything you train, equally. New lifts join on their own.") : focusSel.length === 1 ? /*#__PURE__*/React.createElement(React.Fragment, null, "Your whole front page is about ", /*#__PURE__*/React.createElement("b", {
+    style: {
+      color: C.text
+    }
+  }, focusSel[0]), ".") : /*#__PURE__*/React.createElement(React.Fragment, null, "These lead the dashboard and add up to your number, in this order.")), lifts(allOn ? mains : focusSel, toggleFocus, "Nothing logged yet."), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      gap: 14,
+      marginTop: 11,
+      flexWrap: "wrap"
+    }
+  }, /*#__PURE__*/React.createElement("button", {
+    onClick: () => set("focus", FOCUS_ALL),
+    style: {
+      background: "none",
+      border: "none",
+      color: allOn ? C.red : C.muted,
+      fontWeight: 800,
+      fontSize: 11.5,
+      cursor: "pointer",
+      padding: 0
+    }
+  }, "All of them"), FO.named && /*#__PURE__*/React.createElement("button", {
+    onClick: () => set("focus", null),
     style: {
       background: "none",
       border: "none",
@@ -7002,9 +6917,11 @@ function CustomizeSheet({
       fontWeight: 800,
       fontSize: 11.5,
       cursor: "pointer",
-      padding: "10px 0 0"
+      padding: 0
     }
-  }, "Back to picking them for me"), rule, /*#__PURE__*/React.createElement("div", {
+  }, "Back to picking for me")), /*#__PURE__*/React.createElement("div", {
+    style: note
+  }, "It decides what leads the dashboard, what your headline number counts, which lifts readiness names first and which insights come first. Everything else is still logged, still charted, and still a tap away.", focusSel.length === 1 && " Your DOTS score still reads a squat, bench and deadlift, because that is what DOTS is."), rule, /*#__PURE__*/React.createElement("div", {
     style: head
   }, "Open the app on"), /*#__PURE__*/React.createElement(Segmented, {
     value: S.homeTab === "dash" ? "dash" : "train",
@@ -7040,12 +6957,27 @@ function DashboardTab({
      to look at. A lifter with twenty movements on file wants four of them on the
      front page, and the rest a tap away in History. */
   const SET = state.settings || {};
-  const shownLifts = SET.dashLifts && SET.dashLifts.length ? SET.dashLifts : null;
-  const onDash = n => !shownLifts || shownLifts.indexOf(n) >= 0;
+  /* One answer — what are you working on — decides what leads this screen, what
+     the headline number counts, which lifts the readiness list names first and
+     which order the insights arrive in. */
+  const F = analysis && analysis.focus || {
+    lifts: [],
+    mains: [],
+    named: false,
+    mode: "auto"
+  };
+  const inFocus = n => F.lifts.indexOf(n) >= 0;
+  const rank = n => {
+    const i = F.lifts.indexOf(n);
+    return i < 0 ? 999 : i;
+  };
+  const [showAll, setShowAll] = useState(false);
   const win = SET.window == null ? 90 : SET.window;
-  // Readiness obeys the same choice of lifts as the cards and the trend: one
-  // answer to "which lifts am I watching", not three.
-  const mains = Object.entries(state.exercises).filter(([n, e]) => !e.parent && e.sets.length && !isAccessory(n, state) && onDash(n));
+  /* Fatigue is systemic: a brutal deadlift day is still in your legs whether or
+     not the deadlift is what you came here for. So the SCORE reads every main
+     lift and only the LIST is prioritised. */
+  const mains = Object.entries(state.exercises).filter(([n, e]) => !e.parent && e.sets.length && !isAccessory(n, state));
+  const onDash = n => inFocus(n) || showAll || !F.lifts.length;
   const cap = trimCapOf(SET);
   const fresh = mains.map(([name, ex]) => {
     const rr = residualFatigue(ex.sets, now, true),
@@ -7057,7 +6989,7 @@ function DashboardTab({
       peak: rr.peak,
       days: rr.days
     };
-  }).sort((a, b) => a.pct - b.pct);
+  }).sort((a, b) => rank(a.name) - rank(b.name) || a.pct - b.pct);
   const trainScore = fresh.length ? Math.round(fresh.reduce((s, r) => s + r.pct, 0) / fresh.length) : 100;
   // A card titled "Readiness · Today" cannot only know what your training did to you.
   // Declared life readiness lands on the same scale as predicted training debt, so
@@ -7124,16 +7056,24 @@ function DashboardTab({
     name: n,
     e1rm: models[n].e1rm,
     points: models[n].points
-  })).sort((a2, b2) => b2.e1rm - a2.e1rm);
+  }))
+  // What you are working on comes first, then everything else by size.
+  .sort((a2, b2) => rank(a2.name) - rank(b2.name) || b2.e1rm - a2.e1rm);
+  // Main lifts with numbers against them that are not what you are working on.
+  const restCount = Object.entries(state.exercises).filter(([n, e]) => !e.parent && e.sets.length && !isAccessory(n, state) && models[n] && models[n].e1rm != null && !inFocus(n)).length;
   // The trend was buried inside the insights block, which meant it could not be
   // moved, hidden or pointed at a different stretch of time. It is a card now.
-  const trendSeries = Object.keys(state.exercises).filter(n => !state.exercises[n].parent && !isAccessory(n, state) && onDash(n) && models[n] && models[n].points.length > 1).map(n => ({
+  const trendSeries = Object.keys(state.exercises).filter(n => !state.exercises[n].parent && !isAccessory(n, state) && onDash(n) && models[n] && models[n].points.length > 1).sort((a, b) => rank(a) - rank(b)).map(n => ({
     name: n,
     color: hueFor(n, state),
     points: models[n].points
   }));
   const bwKg = state.bodyweight && state.bodyweight.length ? state.bodyweight[state.bodyweight.length - 1].kg : null;
-  const dots = bwKg && analysis.total != null ? Math.round(toKg(analysis.total, unit) * dotsCoeff(bwKg, state.settings && state.settings.sex || "male")) : null;
+  /* DOTS is a powerlifting total against a bodyweight. Reading it off whatever
+     the lifter happens to be working on would score a front-squat goal as a
+     250lb "total" — so it reads the competition trio, which exists whether or
+     not it is what you came here for. */
+  const dots = bwKg && analysis.comp ? Math.round(toKg(analysis.comp.total, unit) * dotsCoeff(bwKg, state.settings && state.settings.sex || "male")) : null;
 
   // Every card, built once. The list underneath decides which of them appear,
   // and in what order.
@@ -7321,61 +7261,239 @@ function DashboardTab({
       sel: null,
       dateStr: todayStr()
     }),
-    stats: /*#__PURE__*/React.createElement(Grid2, null, /*#__PURE__*/React.createElement(StatTile, {
-      label: "Projected total",
-      color: C.blue,
-      value: analysis.total != null ? fmt(Math.round(analysis.total)) : "—",
-      unit: analysis.total != null ? unit : "",
-      onClick: () => setShowTotal(true),
-      sub: analysis.totalDelta != null && Math.round(analysis.totalDelta) !== 0 ? /*#__PURE__*/React.createElement("span", {
+    /* THE STAR. Whatever the lifter is actually working on, said once and said
+       biggest — one lift, three, or everything. The old card assumed the answer
+       was always a powerlifting total, so a lifter chasing an overhead press
+       opened to a dash and a prompt about squats they do not do. */
+    stats: (() => {
+      const names = analysis.totalNames || [];
+      const one = names.length === 1 ? names[0] : null;
+      const hue = one ? hueFor(one, state) : C.blue;
+      const up = analysis.totalDelta != null && Math.round(analysis.totalDelta) !== 0;
+      const rows = (analysis.parts || []).filter(pt => pt.counts).sort((a, b) => rank(a.name) - rank(b.name));
+      const loadRow = /*#__PURE__*/React.createElement("div", {
         style: {
-          color: analysis.totalDelta > 0 ? C.good : C.red,
-          fontWeight: 700
-        }
-      }, analysis.totalDelta > 0 ? "▲" : "▼", " ", fmt(Math.abs(Math.round(analysis.totalDelta))), " in 30 days") : null,
-      segments: (analysis.parts || []).filter(pt => pt.counts).map(pt => ({
-        value: pt.e1rm,
-        color: hueFor(pt.name, state),
-        short: shortLift(pt.name)
-      })),
-      action: analysis.total != null ? /*#__PURE__*/React.createElement("button", {
-        "aria-label": "Share total",
-        onClick: e => {
-          e.stopPropagation();
-          doShare(setShare, {
-            type: "stat",
-            label: "Projected total",
-            value: fmt(Math.round(analysis.total)),
-            unit,
-            delta: analysis.totalDelta != null ? Math.round(analysis.totalDelta) : null,
-            sub: (analysis.parts || []).slice(0, 3).map(pt => `${pt.name} ${fmt(Math.round(pt.e1rm))}`).join("    "),
-            date: new Date().toLocaleDateString(undefined, {
-              month: "short",
-              day: "numeric"
-            })
-          });
+          display: "flex",
+          alignItems: "center",
+          gap: 11,
+          marginTop: 14,
+          paddingTop: 13,
+          borderTop: `1px solid ${C.line}`,
+          cursor: "pointer"
         },
+        onClick: () => setShowLoad(true)
+      }, /*#__PURE__*/React.createElement("span", {
+        style: {
+          display: "flex",
+          alignItems: "flex-end",
+          gap: 2,
+          height: 24,
+          flexShrink: 0
+        }
+      }, weekBars.values.map((v, i2) => {
+        const mx = Math.max(1, ...weekBars.values);
+        return /*#__PURE__*/React.createElement("span", {
+          key: i2,
+          style: {
+            width: 5,
+            borderRadius: 1.5,
+            height: Math.max(2, Math.round(v / mx * 24)),
+            background: v ? tint(C.amber, 0.75) : "rgba(255,255,255,0.08)"
+          }
+        });
+      })), /*#__PURE__*/React.createElement("span", {
+        style: {
+          minWidth: 0,
+          flex: 1,
+          fontSize: 12,
+          color: C.muted
+        }
+      }, /*#__PURE__*/React.createElement("b", {
+        style: {
+          color: C.text,
+          fontFamily: MONO
+        }
+      }, week.tonnage >= 1000 ? (week.tonnage / 1000).toFixed(1) + "k" : fmt(week.tonnage), unit), " ", "this week \xB7 ", week.sets, " set", week.sets === 1 ? "" : "s", " \xB7 ", week.days, " day", week.days === 1 ? "" : "s"));
+      if (!names.length) return /*#__PURE__*/React.createElement(Card, {
+        accent: C.blue
+      }, /*#__PURE__*/React.createElement("div", {
+        style: {
+          ...label,
+          fontSize: 9.5
+        }
+      }, "What you\u2019re working on"), /*#__PURE__*/React.createElement("div", {
+        style: {
+          fontSize: 13,
+          color: C.muted,
+          marginTop: 9,
+          lineHeight: 1.55
+        }
+      }, "Tell IRONSET which lifts you are trying to improve and this screen leads with them \u2014 one lift, three, or all of it. Everything else still gets logged."), /*#__PURE__*/React.createElement(Btn, {
+        kind: "primary",
+        style: {
+          width: "100%",
+          marginTop: 13
+        },
+        onClick: openCustomize
+      }, "Choose your lifts"), loadRow);
+      return /*#__PURE__*/React.createElement(Card, {
+        accent: hue,
+        glow: `radial-gradient(130% 95% at 12% -14%, ${tint(hue, 0.17)}, transparent 68%)`
+      }, /*#__PURE__*/React.createElement("div", {
+        style: {
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          gap: 10
+        }
+      }, /*#__PURE__*/React.createElement("span", {
+        style: {
+          ...label,
+          fontSize: 9.5
+        }
+      }, one ? "Working on" : names.length === (F.mains || []).length ? "Everything" : "Working on"), /*#__PURE__*/React.createElement("span", {
+        style: {
+          display: "flex",
+          alignItems: "center",
+          gap: 2
+        }
+      }, /*#__PURE__*/React.createElement("button", {
+        "aria-label": "Share",
+        onClick: () => doShare(setShare, {
+          type: "stat",
+          label: one ? one : "Projected total",
+          value: fmt(Math.round(analysis.total)),
+          unit,
+          delta: analysis.totalDelta != null ? Math.round(analysis.totalDelta) : null,
+          sub: rows.map(pt => `${shortLift(pt.name)} ${fmt(Math.round(pt.e1rm))}`).join("    "),
+          date: new Date().toLocaleDateString(undefined, {
+            month: "short",
+            day: "numeric"
+          })
+        }),
         style: {
           background: "none",
           border: "none",
           color: C.faint,
           cursor: "pointer",
-          padding: 0,
+          padding: 4,
           display: "flex"
         }
       }, /*#__PURE__*/React.createElement(Share, {
-        size: 13
-      })) : null
-    }), /*#__PURE__*/React.createElement(StatTile, {
-      label: "7-day load",
-      color: C.amber,
-      value: week.tonnage >= 1000 ? (week.tonnage / 1000).toFixed(1) + "k" : fmt(week.tonnage),
-      unit: unit,
-      onClick: () => setShowLoad(true),
-      bars: weekBars.values,
-      barLabels: weekBars.labels,
-      sub: `${week.sets} set${week.sets === 1 ? "" : "s"} · ${week.days} day${week.days === 1 ? "" : "s"}`
-    })),
+        size: 14
+      })), /*#__PURE__*/React.createElement("button", {
+        "aria-label": "Choose your lifts",
+        onClick: openCustomize,
+        style: {
+          background: "none",
+          border: "none",
+          color: C.faint,
+          cursor: "pointer",
+          padding: "4px 2px",
+          fontWeight: 800,
+          fontSize: 11
+        }
+      }, "Change"))), /*#__PURE__*/React.createElement("div", {
+        onClick: () => setShowTotal(true),
+        style: {
+          cursor: "pointer",
+          marginTop: 8
+        }
+      }, /*#__PURE__*/React.createElement("div", {
+        style: {
+          display: "flex",
+          alignItems: "baseline",
+          gap: 9,
+          flexWrap: "wrap"
+        }
+      }, /*#__PURE__*/React.createElement("span", {
+        style: {
+          fontFamily: MONO,
+          fontSize: 40,
+          fontWeight: 700,
+          letterSpacing: "-0.045em",
+          lineHeight: 1,
+          textShadow: `0 0 46px ${tint(hue, 0.45)}`
+        }
+      }, fmt(Math.round(analysis.total))), /*#__PURE__*/React.createElement("span", {
+        style: {
+          fontFamily: SANS,
+          fontSize: 15,
+          color: C.muted,
+          fontWeight: 700
+        }
+      }, unit), up && /*#__PURE__*/React.createElement("span", {
+        style: {
+          marginLeft: "auto",
+          fontFamily: MONO,
+          fontSize: 12,
+          fontWeight: 700,
+          color: analysis.totalDelta > 0 ? C.good : C.red
+        }
+      }, analysis.totalDelta > 0 ? "▲" : "▼", " ", fmt(Math.abs(Math.round(analysis.totalDelta))), " in 30d")), /*#__PURE__*/React.createElement("div", {
+        style: {
+          fontSize: 11.5,
+          color: C.faint,
+          marginTop: 6
+        }
+      }, one ? `Estimated 1RM · ${one}` : `Projected total · ${names.map(shortLift).join(" + ")}`)), one && models[one] && models[one].points.length > 1 ? /*#__PURE__*/React.createElement("div", {
+        style: {
+          margin: "12px -16px -4px"
+        }
+      }, /*#__PURE__*/React.createElement(Spark, {
+        points: models[one].points,
+        color: hue,
+        h: 54
+      })) : rows.length > 1 ? /*#__PURE__*/React.createElement("div", {
+        style: {
+          marginTop: 13,
+          display: "flex",
+          flexDirection: "column",
+          gap: 7
+        }
+      }, rows.map(pt => /*#__PURE__*/React.createElement("div", {
+        key: pt.name,
+        style: {
+          display: "flex",
+          alignItems: "center",
+          gap: 9
+        }
+      }, /*#__PURE__*/React.createElement("span", {
+        style: {
+          width: 5,
+          height: 5,
+          borderRadius: 99,
+          flexShrink: 0,
+          background: hueFor(pt.name, state)
+        }
+      }), /*#__PURE__*/React.createElement("span", {
+        style: {
+          minWidth: 0,
+          flex: 1,
+          fontSize: 12,
+          fontWeight: 700,
+          overflow: "hidden",
+          textOverflow: "ellipsis",
+          whiteSpace: "nowrap"
+        }
+      }, pt.name), /*#__PURE__*/React.createElement("span", {
+        style: {
+          fontFamily: MONO,
+          fontSize: 13,
+          fontWeight: 700,
+          flexShrink: 0
+        }
+      }, fmt(Math.round(pt.e1rm))), /*#__PURE__*/React.createElement("span", {
+        style: {
+          fontFamily: MONO,
+          fontSize: 10.5,
+          width: 46,
+          textAlign: "right",
+          flexShrink: 0,
+          color: pt.delta == null || Math.round(pt.delta) === 0 ? C.faint : pt.delta > 0 ? C.good : C.red
+        }
+      }, pt.delta == null || Math.round(pt.delta) === 0 ? "—" : `${pt.delta > 0 ? "+" : "−"}${fmt(Math.abs(Math.round(pt.delta)))}`)))) : null, loadRow);
+    })(),
     maxes: liftCards.length > 0 ? /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement(SectionHead, {
       accent: C.blue,
       right: /*#__PURE__*/React.createElement("button", {
@@ -7405,7 +7523,19 @@ function DashboardTab({
       }, /*#__PURE__*/React.createElement(Share, {
         size: 14
       }))
-    }, "Estimated maxes"), /*#__PURE__*/React.createElement("div", {
+    }, "Estimated maxes"), restCount > 0 && /*#__PURE__*/React.createElement("button", {
+      onClick: () => setShowAll(v => !v),
+      style: {
+        background: "none",
+        border: "none",
+        color: C.faint,
+        fontWeight: 700,
+        fontSize: 11.5,
+        cursor: "pointer",
+        padding: "0 0 9px",
+        WebkitTapHighlightColor: "transparent"
+      }
+    }, showAll ? "Just what I'm working on" : `+ ${restCount} other lift${restCount === 1 ? "" : "s"}`), /*#__PURE__*/React.createElement("div", {
       style: {
         display: "flex",
         gap: 9,
@@ -11882,7 +12012,14 @@ function LiftSheet({
     const ex = (state.exercises || {})[n];
     return ex && ex.parent && state.exercises[ex.parent] ? ex.parent : null;
   };
-  const tracked = mine.filter(n => !isAccessory(n, state) && !parentOf(n));
+  /* What you are working on comes before the rest of what you train, here as on
+     the dashboard — one order, everywhere you pick a lift. */
+  const fo = focusOf(state, models).lifts;
+  const fRank = n => {
+    const i = fo.indexOf(n);
+    return i < 0 ? 999 : i;
+  };
+  const tracked = mine.filter(n => !isAccessory(n, state) && !parentOf(n)).sort((a, b) => fRank(a) - fRank(b));
   const vars = mine.filter(n => !isAccessory(n, state) && parentOf(n));
   const acc = mine.filter(n => isAccessory(n, state));
   const fromLib = LIB.filter(x => query && x.n.toLowerCase().includes(query) && names.indexOf(x.n) < 0).slice(0, 40);
@@ -16047,7 +16184,9 @@ function ScoreCard({
   const [share, setShare] = useState(null);
   const [editing, setEditing] = useState(bwKg == null);
   const [inp, setInp] = useState(bwKg != null ? fmt(fromKg(bwKg, unit)) : "");
-  const totalUnit = analysis.total;
+  // The competition total, not the lifter's chosen focus: a DOTS score off one
+  // lift is not a DOTS score.
+  const totalUnit = analysis.comp ? analysis.comp.total : null;
   const totalKg = totalUnit != null ? toKg(totalUnit, unit) : null;
   const dots = bwKg != null && totalKg != null ? dotsCoeff(bwKg, sex) * totalKg : null;
   const wilks = bwKg != null && totalKg != null ? wilksCoeff(bwKg, sex) * totalKg : null;

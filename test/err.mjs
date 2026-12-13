@@ -1,5 +1,5 @@
-/* Walks all four tabs on a cold install and on a seeded one, and reports any
-   render crash the error boundary would otherwise swallow. */
+/* Walks every tab on a cold install and on a seeded one, and reports any render
+   crash the error boundary would otherwise swallow. */
 import { open } from './harness.mjs';
 const seed = () => {
   const now = Date.now(), DAY = 864e5;
@@ -18,7 +18,7 @@ const seed = () => {
 };
 for (const [what, s] of [['cold', null], ['seeded', seed]]) {
   const { b, p, errs } = await open(s);
-  for (const tab of ['Train', 'Plan', 'History', 'Dashboard']) {
+  for (const tab of ['Train', 'History', 'Dashboard']) {
     await p.evaluate((x) => { const el = [...document.querySelectorAll('button')].find((y) => y.textContent.trim() === x); if (el) el.click(); }, tab);
     await p.waitForTimeout(800);
     const boom = await p.evaluate(() => (/hit an error/i.test(document.body.innerText)
