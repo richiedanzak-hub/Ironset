@@ -79,14 +79,15 @@ const SecretsWriteGuide = ({ s }) => html`<${Lines} lines=${[
   ['✍️', 'Write a secret nobody here knows'],
   ['🤫', 'Nobody will know it’s yours'],
   ['🕵️', 'Then guess who wrote each one'],
+  ['🎁', 'The big reveal comes at the end'],
   ['👑', crowns(s)],
 ]} />`;
 
 const SecretsGuessGuide = ({ s }) => html`<${Lines} lines=${[
   ['🗣️', 'Read the secret out loud'],
   ['👆', 'Tap who you think wrote it'],
-  ['🤫', 'Yours? Pick someone anyway'],
   s.guessSeconds ? ['⏱', `${s.guessSeconds} seconds a secret`] : null,
+  ['🎁', 'Who wrote what: revealed at the end'],
   ['🔍', '+1 for every right guess'],
   s.pokerFace ? ['🥸', 'Fool the most: Best Poker Face'] : null,
 ]} />`;

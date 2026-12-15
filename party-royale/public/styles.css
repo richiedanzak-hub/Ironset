@@ -1370,6 +1370,8 @@ details.fold[open] summary .chev { transform: rotate(90deg); }
 .qz-answer-row.good { border-color: rgba(134, 239, 172, 0.45); background: rgba(34, 197, 94, 0.1); }
 .qz-answer-row.bad .qz-said { text-decoration: line-through; text-decoration-color: rgba(251, 113, 133, 0.7); }
 .qz-answer-row.none { opacity: 0.6; }
+.qz-answer-row.decoy { border-style: dashed; }
+.qz-answer-row.decoy .qz-said { color: var(--gold); }
 .qz-answer-row .grow { min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
 .qz-answer-row .w { font-weight: 800; font-size: 0.9rem; }
 .qz-answer-row .tag { font-size: 0.7rem; font-weight: 800; color: var(--gold); }
@@ -1739,6 +1741,22 @@ html.xmas .howto li:nth-child(even) .howto-ic { background: rgba(47, 174, 102, 0
 .suspect.on { background: rgba(226, 61, 61, 0.28); border-color: var(--gold); box-shadow: 0 0 0 3px rgba(255, 215, 106, 0.3); }
 .suspect-name { font-weight: 800; font-size: 0.88rem; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .suspect-check { position: absolute; top: 6px; left: 8px; color: var(--gold); font-size: 1.1rem; }
+.suspect:disabled { cursor: default; }
+.suspects.locked .suspect:not(.on) { opacity: 0.4; }
+
+/* The guesses lock: a moment to see your pick before the next secret. */
+.lock-note { display: flex; flex-direction: column; gap: 4px; margin-top: 16px; padding: 14px; border-color: rgba(134, 239, 172, 0.55); animation: popIn 0.35s cubic-bezier(0.34, 1.56, 0.64, 1); }
+.lock-note strong { font: 700 1.2rem var(--font-display); color: #bbf7d0; }
+.lock-note span { font-weight: 700; font-size: 0.9rem; color: var(--muted); }
+
+/* Before the unwrap: how everyone guessed. */
+.guess-tally { display: grid; gap: 12px; }
+.tally-row { display: flex; align-items: center; gap: 10px; }
+.tally-row .w { flex: 0 1 34%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 800; }
+.tally-bar { flex: 1; height: 12px; border-radius: 99px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
+.tally-bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #e23d3d, #ffd76a); transform-origin: left; animation: tallyGrow 0.7s 0.2s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@keyframes tallyGrow { from { transform: scaleX(0); } }
+.tally-n { min-width: 2ch; text-align: right; font: 700 1.2rem var(--font-display); }
 
 /* The reveal: the present shakes, pops open, and there they are. */
 .reveal-who { display: flex; flex-direction: column; align-items: center; gap: 8px; margin: 10px 0 4px; text-align: center; }

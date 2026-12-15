@@ -9,7 +9,7 @@ import { Battle } from './battle.js';
 import { Final } from './final.js';
 import { QuizFinal, QuizGame, QuizIntro, QuizLobby, QuizRules } from './quiz.js';
 import { GuideSheet, guideFor } from './howto.js';
-import { SecretsFinal, SecretsGuess, SecretsLobby, SecretsRules, SecretsVote, SecretsWrite } from './secrets.js';
+import { SecretsFinal, SecretsGuess, SecretsLobby, SecretsReveal, SecretsRules, SecretsVote, SecretsWrite } from './secrets.js';
 import { Past } from './past.js';
 import { sfx } from './sfx.js';
 
@@ -177,7 +177,7 @@ function Party({ code, go }) {
   const Screen = quiz
     ? { lobby: QuizLobby, quiz: view.quiz?.stage === 'intro' ? QuizIntro : QuizGame, final: QuizFinal }[view.phase]
     : secrets
-      ? { lobby: SecretsLobby, write: SecretsWrite, guess: SecretsGuess, vote: SecretsVote, final: SecretsFinal }[view.phase]
+      ? { lobby: SecretsLobby, write: SecretsWrite, guess: SecretsGuess, vote: SecretsVote, reveal: SecretsReveal, final: SecretsFinal }[view.phase]
       : { lobby: Lobby, submit: Submit, battle: Battle, final: Final }[view.phase];
   return html`<${GameCtx.Provider} value=${ctx}>
     <main class="app">

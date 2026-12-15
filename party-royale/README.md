@@ -56,9 +56,9 @@ The songs: well-known ones that fit the theme, one per artist, each checked to m
 The Christmas party game, with the whole app dressed for Christmas while it's on: twinkling lights strung across the top, snowflakes falling and snow on the ground, snow on every card, Santa hats on everyone's avatar, candy-cane buttons, a tree with presents in the lobby (and how many sleeps till Christmas), secrets on gift tags, a letter to Santa to write yours on, and red, evergreen and gold all over.
 
 1. **Write a secret.** Everyone writes one unique, silly, funny or just out-there story or fact about themselves that nobody knows. Stuck? Browse 70 ideas in 10 topics (🎄 Christmas, 👶 Growing up, 😳 Embarrassing, 🌍 Adventures, 🤹 Talents & quirks, 🍪 Food, 💼 Jobs & school, ⭐ Fame & luck, 🐾 Animals, 🙊 Confessions) and tap one to start your letter ("The weirdest job I ever had was…"), or tap 🎲 Surprise me. It's private: nobody sees anyone else's, and you can change yours until the guessing starts.
-2. **Guess who wrote it.** When everyone's in, the host starts the guessing. The secrets come out one at a time, in a random order, with no names. Read it out loud, then everyone taps who they think wrote it (and can change their mind until the reveal). The writer picks someone too, so nobody can tell whose it is from who's still guessing; their own pick doesn't count.
-3. **The reveal.** A present shakes and pops open: "It was… Mom!", what everyone guessed, and the writer tells the story.
-4. **Vote for the best secret.** After the last one, everyone votes for their favorite (not their own).
+2. **Guess who wrote it.** When everyone's in, the host starts the guessing. The secrets come out one at a time, in a random order, with no names. Read it out loud, then everyone taps who they think wrote it (and can change their mind until everyone has). The writer picks someone too, so nobody can tell whose it is from who's still guessing; their own pick doesn't count. Once everyone has guessed (or time's up, or the host taps ⏭ Lock it in now), the guesses lock and the next secret comes up. Nobody finds out who wrote any of them yet, so you can't work out the later ones by elimination.
+3. **Vote for the best secret.** After the last one, everyone votes for their favorite (not their own), still with no names: you vote for the story, not the storyteller.
+4. **The big reveal.** Once every guess and vote is in, the host unwraps the secrets one at a time, in the order they came up. First everyone's guesses ("You 2 · Gran 2"), then the host taps 🎁 Unwrap it!: a present shakes and pops open, "It was… Gran!", who got it right (and who the writer picked to throw everyone off), and the writer tells the story. The detective standings build up as you go.
 
 Up to three champions, each crowned under a ribbon:
 
@@ -68,7 +68,7 @@ Up to three champions, each crowned under a ribbon:
 | ⭐ **Best Secret** | The most votes |
 | 🥸 **Best Poker Face** | Fooled the most people with their secret |
 
-Then the detective standings and a recap of every secret with who wrote it, how many guessed it and its votes. It takes at least 3 secrets to play. House rules: an optional timer for each guess (30, 60 or 90 seconds), the Best Secret vote on or off, and the Best Poker Face on or off. Who wrote what stays on the server until each reveal, so no phone can peek.
+Then the detective standings and a recap of every secret with who wrote it, how many guessed it and its votes. It takes at least 3 secrets to play. House rules: an optional timer for each guess (30, 60 or 90 seconds), the Best Secret vote on or off, and the Best Poker Face on or off. Who wrote what, and who guessed right, stays on the server until each secret is unwrapped, so no phone can peek.
 
 ## What's in a battle
 

@@ -1,6 +1,7 @@
 // Santa's Secrets, the Christmas game: everyone writes a secret nobody knows,
-// then guesses who wrote each one. Crowns at the end for the Top Detective,
-// the Best Secret (by vote) and the Best Poker Face (fooled the most people).
+// then guesses who wrote each one, with the big reveal at the end. Crowns
+// for the Top Detective, the Best Secret (by vote) and the Best Poker Face
+// (fooled the most people).
 import { html, useState, useEffect, useMemo, useRef } from './lib.js';
 import { Avatar, Confetti, Countdown, Seg, Sheet, XMAS_COLORS, places, useGame } from './ui.js';
 import { ShareBody, WhosHere } from './lobby.js';
@@ -162,13 +163,13 @@ export function SecretsRules() {
   const onOff = (on) => (on ? 'on' : 'off');
   return html`<div class="card">
     <div class="rule rule-col">
-      <div class="rule-text"><strong>⏱ Time to guess</strong><span>${s.guessSeconds ? 'Then it’s revealed, ready or not' : 'Revealed once everyone’s guessed'}</span></div>
+      <div class="rule-text"><strong>⏱ Time to guess</strong><span>${s.guessSeconds ? 'Then the next one, ready or not' : 'Next one once everyone’s guessed'}</span></div>
       <${Seg} label="Time to guess" value=${s.guessSeconds}
         options=${[[0, 'No timer'], [30, '30s'], [60, '60s'], [90, '90s']]}
         onChange=${(v) => set({ guessSeconds: v })} />
     </div>
     <div class="rule rule-col">
-      <div class="rule-text"><strong>⭐ Best Secret</strong><span>${s.favorite ? 'Everyone votes for a favorite at the end' : 'Off: no vote at the end'}</span></div>
+      <div class="rule-text"><strong>⭐ Best Secret</strong><span>${s.favorite ? 'Vote for a favorite before the big reveal' : 'Off: no vote'}</span></div>
       <${Seg} label="Best Secret vote" value=${onOff(s.favorite)}
         options=${[['on', '⭐ On'], ['off', 'Off']]}
         onChange=${(v) => set({ favorite: v === 'on' })} />
@@ -358,177 +359,115 @@ export function SecretsWrite() {
 
 // ------------------------------------------------------------ guessing
 
-function Verdict({ sx, meId, players }) {
-  const r = sx.result;
-  const guessed = Object.keys(r.guesses).length;
-  if (r.author.id === meId) {
-    const fooled = guessed - r.right.length;
-    return html`<div class="qz-verdict good">🤫 Yours! You fooled ${fooled} of ${guessed}</div>`;
-  }
-  if (r.right.includes(meId)) return html`<div class="qz-verdict good">✓ You got it! +1 🔍</div>`;
-  const mine = r.guesses[meId];
-  const who = players.find((p) => p.id === mine) || (mine && sx.candidates.find((c) => c.id === mine));
-  return html`<div class="qz-verdict bad">${mine ? `✗ Nope! You guessed ${who?.name || 'someone else'}` : '⏱ No guess this time'}</div>`;
-}
-
+// One secret at a time, with no names. Once everyone has guessed (or time's
+// up), the guesses lock and the next secret comes up. Who wrote what waits
+// for the big reveal at the end.
 export function SecretsGuess() {
   const { view, act, offset } = useGame();
   const sx = view.secrets;
-  const meId = view.me.id;
   const [pending, setPending] = useState(null);
-  const [sheet, setSheet] = useState(false);
   const [guide, setGuide] = useGuide('secrets-guess', { delay: 300 });
-  useEffect(() => setPending(null), [sx.index, sx.stage]);
+  useEffect(() => setPending(null), [sx.index]);
 
-  // A whoosh for each new secret, sleigh bells for the reveal.
+  // A whoosh for each new secret, a pop when the guesses lock.
   const heard = useRef({});
   useEffect(() => {
     const key = `${sx.index}:${sx.stage}`;
     if (heard.current[key]) return;
     heard.current[key] = true;
-    if (sx.stage === 'reveal') sfx.jingle();
+    if (sx.stage === 'locked') sfx.pop();
     else sfx.whoosh();
   }, [sx.index, sx.stage]);
 
   const here = view.players.filter((p) => p.online);
   const waitingOn = here.filter((p) => !p.voted);
-  const host = view.players.find((p) => p.host);
-  const myGuess = pending || sx.myGuess;
-  const me = sx.scores.find((r) => r.id === meId);
-  const r = sx.result;
+  const locked = sx.stage === 'locked';
   const last = sx.index + 1 === sx.total;
-  const nextLabel = !last ? '🎁 Next secret' : view.settings.favorite ? '⭐ Vote for the best secret' : '🏆 See the winners';
-  const everyone = [...view.players, ...sx.candidates];
-  const nameOf = (pid) => (pid === meId ? 'You' : everyone.find((p) => p.id === pid)?.name || '?');
+  const myGuess = pending || sx.myGuess;
 
   const pick = async (pid) => {
+    if (locked) return;
     sfx.tap();
     setPending(pid);
     if (!(await act({ type: 'guess', index: sx.index, playerId: pid }))) setPending(null);
   };
-  const reveal = () => {
-    sfx.drumroll();
-    act({ type: 'reveal', index: sx.index });
-  };
-  const next = () => {
+  const lockIn = () => {
     sfx.tap();
-    act({ type: 'next', index: sx.index });
+    act({ type: 'lock', index: sx.index });
   };
 
   return html`<div>
     <div class="round-row">
       <span class="pill pill-hot">🎁 Secret ${sx.index + 1} of ${sx.total}</span>
-      ${sx.stage === 'guess' && sx.endsAt ? html`<${Countdown} endsAt=${sx.endsAt} offset=${offset} />` : null}
-      <button class="pill qz-me" onClick=${() => (sfx.tap(), setSheet(true))} aria-label="Detective standings">🔍 ${me?.points || 0}</button>
+      ${!locked && sx.endsAt ? html`<${Countdown} endsAt=${sx.endsAt} offset=${offset} />` : null}
     </div>
-    <div class="progress"><i style=${{ width: `${Math.max(4, ((sx.index + (r ? 1 : 0)) / sx.total) * 100)}%` }} /></div>
+    <div class="progress"><i style=${{ width: `${Math.max(4, ((sx.index + (locked ? 1 : 0)) / sx.total) * 100)}%` }} /></div>
 
-    ${sx.stage === 'guess'
-      ? html`<div key=${`guess${sx.index}`}>
-          <h1 class="duel-title">Who <span class="hl">wrote it?</span></h1>
-          <div class="secret-tag"><span class="tag-hole" aria-hidden="true" /><p class="secret-quote">“${sx.text}”</p></div>
-          ${sx.mine
-            ? html`<div class="card center mine-note">
-                <strong>🤫 This one's yours!</strong>
-                <span>Straight face! Pick someone anyway.</span>
-              </div>`
-            : html`<p class="center small muted" style=${{ marginTop: '14px', fontWeight: 800 }}>Read it out loud, then tap who wrote it</p>`}
-          <div class="suspects">
-            ${sx.candidates.map(
-              (c) => html`<button class="suspect ${myGuess === c.id ? 'on' : ''}" key=${c.id} onClick=${() => pick(c.id)} aria-pressed=${myGuess === c.id}>
-                <${Avatar} p=${c} size=${54} />
-                <span class="suspect-name">${c.name}</span>
-                ${myGuess === c.id ? html`<b class="suspect-check">✓</b>` : null}
-              </button>`,
-            )}
-          </div>
-          <div class="voters">
-            <p class="small muted" style=${{ fontWeight: 800 }}>${sx.done} of ${here.length} guessed</p>
-            <${Faces} people=${here} />
-            ${view.me.host && sx.done > 0 && waitingOn.length
-              ? html`<button class="btn btn-quiet btn-sm" style=${{ marginTop: '12px' }} onClick=${reveal}>🔔 Reveal it now</button>`
-              : null}
-          </div>
-        </div>`
-      : html`<div key=${`reveal${sx.index}`}>
-          <${Confetti} burst=${`reveal${sx.index}`} colors=${XMAS_COLORS} />
-          <div class="reveal-who">
-            <span class="banner-sub">It was…</span>
-            <div class="unwrap">
-              <span class="unwrap-gift" aria-hidden="true">🎁</span>
-              <${Avatar} p=${r.author} size=${104} crown=${false} />
-            </div>
-            <h1 class="reveal-name">${r.author.id === meId ? 'You!' : `${r.author.name}!`}</h1>
-            <p class="reveal-story">🎙️ ${r.author.id === meId ? 'Tell everyone the story!' : `${r.author.name}, tell us the story!`}</p>
-          </div>
-          <div class="secret-tag small"><p class="secret-quote">“${sx.text}”</p></div>
-          <${Verdict} sx=${sx} meId=${meId} players=${view.players} />
-          <section class="section">
-            <div class="section-head"><h2>🕵️ The guesses</h2><span class="tag">${r.right.length} of ${Object.keys(r.guesses).length} got it</span></div>
-            <div class="card qz-answers">
-              ${Object.entries(r.guesses).length
-                ? Object.entries(r.guesses)
-                    .sort((x, y) => Number(y[1] === r.author.id) - Number(x[1] === r.author.id))
-                    .map(
-                      ([pid, picked]) => html`<div class="qz-answer-row ${picked === r.author.id ? 'good' : 'bad'}" key=${pid}>
-                        <${Avatar} p=${everyone.find((p) => p.id === pid)} size=${30} />
-                        <span class="grow"><span class="w">${nameOf(pid)}</span><span class="qz-said">guessed ${nameOf(picked)}</span></span>
-                        <span class="qz-mark">${picked === r.author.id ? '+1' : '✗'}</span>
-                      </div>`,
-                    )
-                : html`<p class="small muted center">Nobody guessed this one!</p>`}
-            </div>
-          </section>
-          <section class="section">
-            <div class="section-head"><h2>🔍 Detectives</h2>${sx.scores.length > 5 ? html`<button class="chip soft" onClick=${() => setSheet(true)}>All ${sx.scores.length}</button>` : null}</div>
-            <div class="card"><${Detectives} rows=${sx.scores} meId=${meId} limit=${5} /></div>
-          </section>
-        </div>`}
-
-    <div class="dock">
-      ${sx.stage === 'reveal'
-        ? view.me.host
-          ? html`<button class="btn ${last ? 'btn-gold' : 'btn-hot'} btn-block btn-xl" onClick=${next}>${nextLabel}</button>`
-          : html`<div class="card center" style=${{ padding: '14px' }}><strong class="dots">Waiting for ${host ? host.name : 'the host'}</strong></div>`
-        : null}
+    <div key=${`guess${sx.index}`}>
+      <h1 class="duel-title">Who <span class="hl">wrote it?</span></h1>
+      <div class="secret-tag"><span class="tag-hole" aria-hidden="true" /><p class="secret-quote">“${sx.text}”</p></div>
+      ${locked
+        ? html`<div class="card center lock-note">
+            <strong>🔒 Locked in!</strong>
+            <span>${!last ? 'Next secret coming up…' : view.settings.favorite ? 'Next: vote for the best one ⭐' : 'Next: the big reveal 🎁'}</span>
+          </div>`
+        : sx.mine
+          ? html`<div class="card center mine-note">
+              <strong>🤫 This one's yours!</strong>
+              <span>Straight face! Pick someone anyway.</span>
+            </div>`
+          : html`<p class="center small muted" style=${{ marginTop: '14px', fontWeight: 800 }}>Read it out loud, then tap who wrote it</p>`}
+      <div class="suspects ${locked ? 'locked' : ''}">
+        ${sx.candidates.map(
+          (c) => html`<button class="suspect ${myGuess === c.id ? 'on' : ''}" key=${c.id} disabled=${locked} onClick=${() => pick(c.id)} aria-pressed=${myGuess === c.id}>
+            <${Avatar} p=${c} size=${54} />
+            <span class="suspect-name">${c.name}</span>
+            ${myGuess === c.id ? html`<b class="suspect-check">✓</b>` : null}
+          </button>`,
+        )}
+      </div>
+      <div class="voters">
+        <p class="small muted" style=${{ fontWeight: 800 }}>${sx.done} of ${here.length} guessed</p>
+        <${Faces} people=${here} />
+        ${view.me.host && !locked && sx.done > 0 && waitingOn.length
+          ? html`<button class="btn btn-quiet btn-sm" style=${{ marginTop: '12px' }} onClick=${lockIn}>⏭ Lock it in now</button>`
+          : null}
+      </div>
     </div>
-
-    <${Sheet} open=${sheet} onClose=${() => setSheet(false)} title="🔍 Detective standings">
-      <${Detectives} rows=${sx.scores} meId=${meId} />
-      <p class="small muted" style=${{ marginTop: '14px' }}>+1 for every right guess. Most points wins.</p>
-    </${Sheet}>
     <${GuideSheet} part="secrets-guess" open=${guide} onClose=${() => setGuide(false)} />
   </div>`;
 }
 
 // ------------------------------------------------------------ the best secret
 
+// Still no names: vote for the story, not the storyteller.
 export function SecretsVote() {
   const { view, act } = useGame();
   const sx = view.secrets;
   const [pending, setPending] = useState(null);
   const here = view.players.filter((p) => p.online);
   const waitingOn = here.filter((p) => !p.voted);
-  const fav = pending || sx.myFavorite;
-  const vote = async (id) => {
+  const fav = pending ?? sx.myFavorite;
+  useEffect(() => sfx.whoosh(), []);
+  const vote = async (index) => {
     sfx.tap();
-    setPending(id);
-    if (!(await act({ type: 'favorite', author: id }))) setPending(null);
+    setPending(index);
+    if (!(await act({ type: 'favorite', index }))) setPending(null);
   };
   const close = () => {
     sfx.whoosh();
-    act({ type: 'finish' });
+    act({ type: 'closeVote' });
   };
   return html`<div>
     <p class="eyebrow">🎄 Santa's Secrets</p>
     <h1 class="screen-title">Best secret? ⭐</h1>
-    <p class="screen-sub">Tap your favorite (not your own)</p>
+    <p class="screen-sub">Tap your favorite. Then: the big reveal! 🎁</p>
     <div class="stack section">
       ${sx.secrets.map(
-        (x) => html`<button class="vote-secret ${fav === x.id ? 'on' : ''} ${x.mine ? 'mine' : ''}" key=${x.id} disabled=${x.mine} onClick=${() => vote(x.id)}>
+        (x) => html`<button class="vote-secret ${fav === x.index ? 'on' : ''} ${x.mine ? 'mine' : ''}" key=${x.index} disabled=${x.mine} onClick=${() => vote(x.index)}>
           <p class="secret-quote">“${x.text}”</p>
-          <span class="vote-by"><${Avatar} p=${x.author} size=${24} />${x.mine ? 'Yours' : x.author.name}</span>
-          ${fav === x.id ? html`<b class="vote-star">⭐</b>` : null}
+          ${x.mine ? html`<span class="vote-by">🤫 Yours</span>` : null}
+          ${fav === x.index ? html`<b class="vote-star">⭐</b>` : null}
         </button>`,
       )}
     </div>
@@ -540,10 +479,147 @@ export function SecretsVote() {
       ${view.me.host && sx.done > 0 && waitingOn.length
         ? html`<div class="card center" style=${{ padding: '14px' }}>
             <strong class="dots">Waiting on ${listNames(waitingOn.map((p) => p.name).slice(0, 3))}</strong>
-            <div style=${{ marginTop: '8px' }}><button class="btn btn-quiet btn-sm" onClick=${close}>🏆 Close the vote now</button></div>
+            <div style=${{ marginTop: '8px' }}><button class="btn btn-quiet btn-sm" onClick=${close}>🎁 Close the vote now</button></div>
           </div>`
         : null}
     </div>
+  </div>`;
+}
+
+// ------------------------------------------------------------ the big reveal
+
+// How this one went for you.
+function Verdict({ r, meId }) {
+  if (r.author.id === meId) {
+    const n = r.guesses.length;
+    return html`<div class="qz-verdict good">🤫 Yours! ${n ? `You fooled ${n - r.right.length} of ${n}` : 'Nobody even guessed'}</div>`;
+  }
+  const mine = r.guesses.find((g) => g.by.id === meId);
+  if (!mine) return html`<div class="qz-verdict bad">⏱ No guess this time</div>`;
+  return mine.right
+    ? html`<div class="qz-verdict good">✓ You got it! +1 🔍</div>`
+    : html`<div class="qz-verdict bad">✗ Nope! You guessed ${mine.picked.name}</div>`;
+}
+
+// The host unwraps the secrets one at a time: first how everyone guessed,
+// then who wrote it.
+export function SecretsReveal() {
+  const { view, act } = useGame();
+  const sx = view.secrets;
+  const meId = view.me.id;
+  const [sheet, setSheet] = useState(false);
+  const open = sx.stage === 'open';
+  const r = sx.result;
+  const last = sx.index + 1 === sx.total;
+  const host = view.players.find((p) => p.host);
+  const me = sx.scores.find((x) => x.id === meId);
+  const guessed = sx.tally.find((x) => x.id === sx.myGuess);
+  const most = Math.max(1, ...sx.tally.map((t) => t.n));
+  const you = (p) => (p.id === meId ? 'You' : p.name);
+
+  // A whoosh for each new secret, sleigh bells as it pops open.
+  const heard = useRef({});
+  useEffect(() => {
+    const key = `${sx.index}:${sx.stage}`;
+    if (heard.current[key]) return;
+    heard.current[key] = true;
+    if (open) sfx.jingle();
+    else sfx.whoosh();
+  }, [sx.index, sx.stage]);
+
+  const unwrap = () => {
+    sfx.drumroll();
+    act({ type: 'unwrap', index: sx.index });
+  };
+  const next = () => {
+    sfx.tap();
+    act({ type: 'next', index: sx.index });
+  };
+
+  return html`<div>
+    <div class="round-row">
+      <span class="pill pill-gold">🎁 The big reveal · ${sx.index + 1} of ${sx.total}</span>
+      <button class="pill qz-me" onClick=${() => (sfx.tap(), setSheet(true))} aria-label="Detective standings">🔍 ${me?.points || 0}</button>
+    </div>
+    <div class="progress"><i style=${{ width: `${Math.max(4, ((sx.index + (open ? 1 : 0)) / sx.total) * 100)}%` }} /></div>
+
+    ${open
+      ? html`<div key=${`open${sx.index}`}>
+          <${Confetti} burst=${`reveal${sx.index}`} colors=${XMAS_COLORS} />
+          <div class="reveal-who">
+            <span class="banner-sub">It was…</span>
+            <div class="unwrap">
+              <span class="unwrap-gift" aria-hidden="true">🎁</span>
+              <${Avatar} p=${r.author} size=${104} crown=${false} />
+            </div>
+            <h1 class="reveal-name">${r.author.id === meId ? 'You!' : `${r.author.name}!`}</h1>
+            <p class="reveal-story">🎙️ ${r.author.id === meId ? 'Tell everyone the story!' : `${r.author.name}, tell us the story!`}</p>
+          </div>
+          <div class="secret-tag small"><p class="secret-quote">“${sx.text}”</p></div>
+          <${Verdict} r=${r} meId=${meId} />
+          <section class="section">
+            <div class="section-head"><h2>🕵️ The guesses</h2><span class="tag">${r.right.length} of ${r.guesses.length} got it</span></div>
+            <div class="card qz-answers">
+              ${r.guesses.length
+                ? r.guesses.map(
+                    (g) => html`<div class="qz-answer-row ${g.right ? 'good' : 'bad'}" key=${g.by.id}>
+                      <${Avatar} p=${g.by} size=${30} />
+                      <span class="grow"><span class="w">${you(g.by)}</span><span class="qz-said">guessed ${g.picked.id === meId ? 'you' : g.picked.name}</span></span>
+                      <span class="qz-mark">${g.right ? '+1' : '✗'}</span>
+                    </div>`,
+                  )
+                : html`<p class="small muted center">Nobody guessed this one!</p>`}
+              ${r.decoy
+                ? html`<div class="qz-answer-row decoy">
+                    <${Avatar} p=${r.author} size=${30} />
+                    <span class="grow"><span class="w">${you(r.author)}</span><span class="qz-said">picked ${r.decoy.id === meId ? 'you' : r.decoy.name}, to throw everyone off</span></span>
+                    <span class="qz-mark">🥸</span>
+                  </div>`
+                : null}
+            </div>
+          </section>
+          <section class="section">
+            <div class="section-head"><h2>🔍 Detectives</h2>${sx.scores.length > 5 ? html`<button class="chip soft" onClick=${() => setSheet(true)}>All ${sx.scores.length}</button>` : null}</div>
+            <div class="card"><${Detectives} rows=${sx.scores} meId=${meId} limit=${5} /></div>
+          </section>
+        </div>`
+      : html`<div key=${`wrapped${sx.index}`}>
+          <h1 class="duel-title">Who <span class="hl">wrote it?</span></h1>
+          <div class="secret-tag"><span class="tag-hole" aria-hidden="true" /><p class="secret-quote">“${sx.text}”</p></div>
+          <p class="center small muted" style=${{ marginTop: '14px', fontWeight: 800 }}>
+            ${sx.mine ? '🤫 Yours! Keep that poker face…' : guessed ? `You said ${guessed.id === meId ? 'you' : guessed.name} 🤔` : 'You didn’t guess this one'}
+          </p>
+          <section class="section">
+            <div class="section-head"><h2>🤔 Everyone's guesses</h2></div>
+            <div class="card guess-tally">
+              ${sx.tally.length
+                ? sx.tally.map(
+                    (t) => html`<div class="tally-row" key=${t.id}>
+                      <${Avatar} p=${t} size=${36} />
+                      <span class="w">${you(t)}</span>
+                      <span class="tally-bar"><i style=${{ width: `${(t.n / most) * 100}%` }} /></span>
+                      <span class="tally-n">${t.n}</span>
+                    </div>`,
+                  )
+                : html`<p class="small muted center">Nobody guessed this one!</p>`}
+            </div>
+          </section>
+        </div>`}
+
+    <div class="dock">
+      ${view.me.host
+        ? open
+          ? html`<button class="btn ${last ? 'btn-gold' : 'btn-hot'} btn-block btn-xl" onClick=${next}>${last ? '🏆 See the winners' : '🎁 Next secret'}</button>`
+          : html`<button class="btn btn-hot btn-block btn-xl" onClick=${unwrap}>🎁 Unwrap it!</button>`
+        : html`<div class="card center" style=${{ padding: '14px' }}>
+            <strong class="dots">${open ? `Waiting for ${host ? host.name : 'the host'}` : `Waiting for ${host ? host.name : 'the host'} to unwrap it`}</strong>
+          </div>`}
+    </div>
+
+    <${Sheet} open=${sheet} onClose=${() => setSheet(false)} title="🔍 Detective standings">
+      <${Detectives} rows=${sx.scores} meId=${meId} />
+      <p class="small muted" style=${{ marginTop: '14px' }}>+1 for every right guess. Most points wins.</p>
+    </${Sheet}>
   </div>`;
 }
 

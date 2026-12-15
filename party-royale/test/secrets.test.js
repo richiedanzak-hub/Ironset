@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as game from '../src/game.js';
-import { MIN_SECRETS, SECRET_MAX } from '../src/secrets.js';
+import { LOCK_MS, MIN_SECRETS, SECRET_MAX } from '../src/secrets.js';
 
 const T0 = 1_700_000_000_000;
 const rng = () => 0;
@@ -32,7 +32,28 @@ function toGuessing(names = ['Mom', 'Dad', 'Kid', 'Gran'], settings = null) {
 
 const author = (room) => room.secrets.order[room.secrets.index];
 const guess = (room, pid, playerId, t = T0) => game.act(room, pid, { type: 'guess', index: room.secrets.index, playerId }, t, rng);
+// The guesses are locked: a moment later, the next secret (or what comes after the last one).
+const later = (room) => game.tick(room, room.secrets.endsAt, rng);
+const lockNow = (room, host) => game.act(room, host, { type: 'lock', index: room.secrets.index }, T0, rng);
+const unwrap = (room, host) => game.act(room, host, { type: 'unwrap', index: room.secrets.index }, T0, rng);
 const next = (room, host) => game.act(room, host, { type: 'next', index: room.secrets.index }, T0, rng);
+const keysOf = (x) => (x && typeof x === 'object' ? Object.entries(x).flatMap(([k, v]) => [k, ...keysOf(v)]) : []);
+
+// Through the guessing without anyone guessing.
+function skipGuessing(room, host) {
+  while (room.phase === 'guess') {
+    lockNow(room, host);
+    later(room);
+  }
+}
+
+// The host unwraps every secret, one at a time.
+function revealAll(room, host) {
+  while (room.phase === 'reveal') {
+    unwrap(room, host);
+    next(room, host);
+  }
+}
 
 test("santa's secrets: its own kind of party, with its own rules", () => {
   const { room, ids } = party();
@@ -72,9 +93,9 @@ test('writing: one secret each, kept private, and you can change yours until the
   assert.throws(() => game.act(room, dad, { type: 'guessing' }, T0, rng), /Only the host/);
 });
 
-test('guessing: the secret, but never who wrote it, until the reveal', () => {
+test('guessing: the secret, but never who wrote it, not even once everyone has guessed', () => {
   const { room, ids } = toGuessing();
-  const [mom, , kid] = ids;
+  const [mom] = ids;
   assert.equal(room.phase, 'guess');
   assert.equal(room.secrets.order.length, 4);
   const writer = author(room);
@@ -84,13 +105,12 @@ test('guessing: the secret, but never who wrote it, until the reveal', () => {
   assert.equal(v.total, 4);
   assert.equal(v.text, room.secrets.texts[writer]);
   assert.equal(v.mine, false);
-  assert.equal(v.result, null);
   assert.deepEqual(v.candidates.map((c) => c.name), ['Dad', 'Gran', 'Kid', 'Mom'].filter((n) => n !== room.players[someone].name), 'alphabetical, not the order they come up');
   const seen = JSON.stringify(game.viewFor(room, someone, T0));
   for (const name of Object.keys(SECRETS)) {
     if (SECRETS[name] !== v.text) assert.ok(!seen.includes(SECRETS[name]), 'no other secrets yet');
   }
-  assert.ok(!('order' in v) && !('texts' in v));
+  assert.ok(!('order' in v) && !('texts' in v) && !('result' in v) && !('scores' in v));
   assert.equal(game.viewFor(room, writer, T0).secrets.mine, true, 'the writer knows it is theirs');
 
   assert.throws(() => guess(room, someone, someone), /yourself/);
@@ -100,43 +120,78 @@ test('guessing: the secret, but never who wrote it, until the reveal', () => {
   const others = ids.filter((p) => p !== writer);
   guess(room, others[0], writer);
   guess(room, others[1], writer);
+  guess(room, others[2], writer);
   guess(room, others[2], others[0]);
+  assert.equal(room.secrets.guesses[0][others[2]], others[0], 'you can change your mind until the guesses lock');
   assert.equal(room.secrets.stage, 'guess', 'still waiting on the writer');
   assert.equal(game.viewFor(room, mom, T0).secrets.done, 3);
   guess(room, writer, others[0]);
-  assert.equal(room.secrets.stage, 'reveal');
+  assert.equal(room.secrets.stage, 'locked', 'everyone has guessed');
+  assert.throws(() => guess(room, others[2], writer), /locked in/);
+  const locked = game.viewFor(room, others[2], T0);
+  assert.equal(locked.secrets.myGuess, others[0]);
+  assert.equal(locked.secrets.done, 4);
+  assert.ok(!('result' in locked.secrets) && !('scores' in locked.secrets), 'and still no word on who wrote it');
 
-  const r = game.viewFor(room, others[2], T0).secrets.result;
-  assert.equal(r.author.id, writer);
-  assert.deepEqual(r.right.sort(), [others[0], others[1]].sort());
-  assert.equal(r.guesses[others[2]], others[0]);
-  assert.equal(r.guesses[writer], undefined, "the writer's pick was only for show");
-  const scores = game.viewFor(room, kid, T0).secrets.scores;
-  assert.equal(scores.find((x) => x.id === others[0]).points, 1);
-  assert.equal(scores.find((x) => x.id === others[2]).points, 0);
-  assert.equal(scores.find((x) => x.id === writer).points, 0);
+  game.tick(room, T0 + LOCK_MS - 1, rng);
+  assert.equal(room.secrets.stage, 'locked');
+  game.tick(room, T0 + LOCK_MS, rng);
+  assert.deepEqual([room.phase, room.secrets.index, room.secrets.stage], ['guess', 1, 'guess'], 'a moment later, the next secret');
+  assert.equal(game.viewFor(room, others[2], T0).secrets.myGuess, null);
 });
 
-test('the host can reveal early, a timer reveals by itself, and next moves on', () => {
+test('the host can lock the guesses early, and a timer locks them by itself', () => {
   const { room, ids } = toGuessing(['Mom', 'Dad', 'Kid'], { guessSeconds: 30 });
   const host = ids[0];
-  assert.equal(room.secrets.endsAt, T0 + 30_000);
-  assert.throws(() => game.act(room, ids[1], { type: 'reveal', index: 0 }, T0), /Only the host/);
-  game.act(room, host, { type: 'reveal', index: 0 }, T0, rng);
-  assert.equal(room.secrets.stage, 'reveal');
-  assert.throws(() => game.act(room, ids[1], { type: 'next', index: 0 }, T0), /Only the host/);
-  next(room, host);
+  assert.equal(game.viewFor(room, host, T0).secrets.endsAt, T0 + 30_000);
+  assert.throws(() => game.act(room, ids[1], { type: 'lock', index: 0 }, T0), /Only the host/);
+  lockNow(room, host);
+  assert.equal(room.secrets.stage, 'locked');
+  assert.equal(game.viewFor(room, host, T0).secrets.endsAt, null, 'no countdown once locked');
+  later(room);
   assert.equal(room.secrets.index, 1);
+  const started = T0 + LOCK_MS;
+  assert.equal(room.secrets.endsAt, started + 30_000, 'a fresh clock for each secret');
+  game.act(room, host, { type: 'lock', index: 0 }, T0, rng);
+  assert.equal(room.secrets.stage, 'guess', 'a late tap for the last one does nothing');
+  game.tick(room, started + 29_000, rng);
   assert.equal(room.secrets.stage, 'guess');
-  game.act(room, host, { type: 'next', index: 0 }, T0, rng);
-  assert.equal(room.secrets.index, 1, 'a double tap does nothing');
-  game.tick(room, T0 + 29_000, rng);
-  assert.equal(room.secrets.stage, 'guess');
-  game.tick(room, T0 + 30_000, rng);
-  assert.equal(room.secrets.stage, 'reveal', "time's up");
+  game.tick(room, started + 30_000, rng);
+  assert.equal(room.secrets.stage, 'locked', "time's up");
 });
 
-test('the best secret vote, then the champions', () => {
+test('nothing gives a writer away until their secret is unwrapped', () => {
+  const { room, ids } = toGuessing();
+  const telling = ['author', 'right', 'decoy', 'result', 'scores', 'points'];
+  const leaks = () => ids.flatMap((pid) => keysOf(game.viewFor(room, pid, T0).secrets).filter((k) => telling.includes(k)));
+  while (room.phase === 'guess') {
+    for (const pid of ids) {
+      guess(room, pid, ids.find((p) => p !== pid));
+      assert.deepEqual(leaks(), [], `guessing, ${room.secrets.stage}`);
+    }
+    later(room);
+  }
+  assert.equal(room.phase, 'vote');
+  ids.forEach((pid, i) => {
+    assert.deepEqual(leaks(), [], 'voting');
+    game.act(room, pid, { type: 'favorite', index: room.secrets.order.findIndex((a) => a !== pid) }, T0, rng);
+    if (i < ids.length - 1) assert.equal(room.phase, 'vote');
+  });
+  assert.equal(room.phase, 'reveal');
+  for (let i = 0; i < ids.length; i++) {
+    for (const pid of ids) {
+      const v = game.viewFor(room, pid, T0).secrets;
+      assert.equal(v.result, null, 'wrapped');
+      assert.ok(!keysOf(v).includes('author'));
+    }
+    unwrap(room, ids[0]);
+    for (const pid of ids) assert.equal(game.viewFor(room, pid, T0).secrets.result.author.id, room.secrets.order[i], 'unwrapped');
+    next(room, ids[0]);
+  }
+  assert.equal(room.phase, 'final');
+});
+
+test('after the guessing: the vote for the best secret, still with no names, then the big reveal', () => {
   const { room, ids } = toGuessing();
   const [mom, dad, kid, gran] = ids;
   const name = (pid) => room.players[pid].name;
@@ -147,28 +202,58 @@ test('the best secret vote, then the champions', () => {
       const pick = pid === mom ? writer : pid === dad ? kid : mom;
       guess(room, pid, pick === pid ? ids.find((p) => p !== pid) : pick);
     }
-    assert.equal(room.secrets.stage, 'reveal', `secret ${i + 1} revealed`);
-    next(room, mom);
+    assert.equal(room.secrets.stage, 'locked', `secret ${i + 1} locked`);
+    later(room);
   }
   assert.equal(room.phase, 'vote');
   const v = game.viewFor(room, kid, T0).secrets;
-  assert.equal(v.secrets.length, 4);
-  assert.ok(v.secrets.every((x) => x.author && x.text), 'every secret, now with its writer');
-  assert.equal(v.secrets.find((x) => x.id === kid).mine, true);
+  assert.deepEqual(v.secrets.map((x) => x.text), room.secrets.order.map((a) => SECRETS[name(a)]), 'every secret, in the order they came up');
+  assert.ok(v.secrets.every((x) => !('author' in x) && !('id' in x)), 'but still no names');
+  assert.deepEqual(v.secrets.filter((x) => x.mine).map((x) => x.text), [SECRETS.Kid], 'you know which one is yours');
 
-  const fav = (pid, a) => game.act(room, pid, { type: 'favorite', author: a }, T0, rng);
-  assert.throws(() => fav(kid, kid), /your own/);
-  assert.throws(() => fav(kid, 'nobody'), /one of the secrets/);
-  fav(mom, gran);
-  fav(dad, gran);
-  fav(kid, dad);
+  const at = (pid) => room.secrets.order.indexOf(pid);
+  const fav = (pid, index) => game.act(room, pid, { type: 'favorite', index }, T0, rng);
+  assert.throws(() => fav(kid, at(kid)), /your own/);
+  assert.throws(() => fav(kid, 9), /one of the secrets/);
+  assert.throws(() => fav(kid, 'length'), /one of the secrets/);
+  fav(mom, at(gran));
+  fav(dad, at(gran));
+  fav(kid, at(dad));
+  assert.equal(game.viewFor(room, kid, T0).secrets.myFavorite, at(dad));
   assert.equal(room.phase, 'vote');
-  fav(gran, dad);
-  assert.equal(room.phase, 'final', 'everyone voted');
+  fav(gran, at(dad));
+  assert.equal(room.phase, 'reveal', 'everyone voted: the big reveal');
+
+  // The host unwraps them one at a time, in the order they came up.
+  const first = room.secrets.order[0];
+  let r = game.viewFor(room, kid, T0).secrets;
+  assert.deepEqual([r.index, r.total, r.stage, r.result], [0, 4, 'wrapped', null]);
+  assert.equal(r.text, room.secrets.texts[first]);
+  assert.equal(r.tally.reduce((n, x) => n + x.n, 0), 4, "how the picks fell, the writer's too");
+  assert.equal(r.myGuess, mom, 'Kid always picked Mom');
+  assert.ok(r.scores.every((x) => x.points === 0), 'no points until something is unwrapped');
+  assert.throws(() => game.act(room, kid, { type: 'unwrap', index: 0 }, T0), /Only the host/);
+  next(room, mom);
+  assert.equal(room.secrets.stage, 'wrapped', 'unwrap it before moving on');
+  unwrap(room, mom);
+  r = game.viewFor(room, kid, T0).secrets;
+  assert.equal(r.stage, 'open');
+  assert.equal(r.result.author.id, first);
+  assert.equal(r.result.guesses.length, 3, 'everyone but the writer');
+  assert.ok(r.result.decoy, "and the writer's own pick, just for show");
+  assert.equal(r.result.right.includes(mom), first !== mom);
+  assert.equal(r.scores.find((x) => x.id === mom).points, first !== mom ? 1 : 0, 'points as the secrets are unwrapped');
+  next(room, mom);
+  assert.deepEqual([room.secrets.index, room.secrets.stage], [1, 'wrapped']);
+  game.act(room, mom, { type: 'next', index: 0 }, T0, rng);
+  assert.equal(room.secrets.index, 1, 'a double tap does nothing');
+  revealAll(room, mom);
+  assert.equal(room.phase, 'final');
 
   const f = game.viewFor(room, kid, T0).secrets;
   assert.equal(f.detectives[0].id, mom, 'Mom guessed every one she could');
   assert.equal(f.detectives[0].points, 3);
+  assert.equal(f.detectives[0].tried, 3);
   assert.equal(f.detectives.find((x) => x.id === dad).points, 1, 'Dad was right once: about Kid');
   assert.deepEqual(f.best.map((x) => name(x.id)).sort(), ['Dad', 'Gran'], 'a tie: two Best Secrets');
   assert.equal(f.best[0].votes, 2);
@@ -176,36 +261,35 @@ test('the best secret vote, then the champions', () => {
   assert.deepEqual(f.pokerFace.map((x) => name(x.id)).sort(), ['Dad', 'Gran']);
   assert.ok(f.pokerFace.every((x) => x.fooled === 2 && x.text));
   assert.equal(f.recap.length, 4);
-  assert.deepEqual(f.recap.map((r) => r.text).sort(), Object.values(SECRETS).sort());
+  assert.deepEqual(f.recap.map((x) => x.text).sort(), Object.values(SECRETS).sort());
 });
 
-test('without the favorite vote, the last reveal goes straight to the results; the host can close a vote', () => {
+test('without the favorite vote, the guessing goes straight to the reveal; the host can close a vote', () => {
   const { room, ids } = toGuessing(['Mom', 'Dad', 'Kid'], { favorite: false });
-  for (let i = 0; i < 3; i++) {
-    game.act(room, ids[0], { type: 'reveal', index: room.secrets.index }, T0, rng);
-    next(room, ids[0]);
-  }
+  skipGuessing(room, ids[0]);
+  assert.equal(room.phase, 'reveal');
+  revealAll(room, ids[0]);
   assert.equal(room.phase, 'final');
   assert.deepEqual(game.viewFor(room, ids[0], T0).secrets.best, []);
 
   const other = toGuessing(['Mom', 'Dad', 'Kid']);
-  for (let i = 0; i < 3; i++) {
-    game.act(other.room, other.ids[0], { type: 'reveal', index: other.room.secrets.index }, T0, rng);
-    next(other.room, other.ids[0]);
-  }
-  game.act(other.room, other.ids[0], { type: 'finish' }, T0, rng);
+  skipGuessing(other.room, other.ids[0]);
+  assert.equal(other.room.phase, 'vote');
+  game.act(other.room, other.ids[0], { type: 'closeVote' }, T0, rng);
   assert.equal(other.room.phase, 'vote', 'nothing to count yet');
-  game.act(other.room, other.ids[1], { type: 'favorite', author: other.ids[0] }, T0, rng);
-  game.act(other.room, other.ids[0], { type: 'finish' }, T0, rng);
-  assert.equal(other.room.phase, 'final');
+  assert.throws(() => game.act(other.room, other.ids[1], { type: 'closeVote' }, T0, rng), /Only the host/);
+  game.act(other.room, other.ids[1], { type: 'favorite', index: other.room.secrets.order.indexOf(other.ids[0]) }, T0, rng);
+  game.act(other.room, other.ids[0], { type: 'closeVote' }, T0, rng);
+  assert.equal(other.room.phase, 'reveal');
 });
 
 test('the Best Poker Face can be switched off', () => {
   const { room, ids } = toGuessing(['Mom', 'Dad', 'Kid'], { favorite: false, pokerFace: false });
   for (let i = 0; i < 3; i++) {
     for (const pid of ids) guess(room, pid, ids.find((p) => p !== pid && p !== author(room)) || ids.find((p) => p !== pid));
-    next(room, ids[0]);
+    later(room);
   }
+  revealAll(room, ids[0]);
   assert.equal(room.phase, 'final');
   const f = game.viewFor(room, ids[0], T0).secrets;
   assert.deepEqual(f.pokerFace, []);
@@ -234,10 +318,8 @@ test('people coming and going', () => {
 
 test('play again: fresh secrets with the same crowd, or back to the lobby', () => {
   const { room, ids } = toGuessing(['Mom', 'Dad', 'Kid'], { favorite: false });
-  for (let i = 0; i < 3; i++) {
-    game.act(room, ids[0], { type: 'reveal', index: room.secrets.index }, T0, rng);
-    next(room, ids[0]);
-  }
+  skipGuessing(room, ids[0]);
+  revealAll(room, ids[0]);
   game.act(room, ids[0], { type: 'start' }, T0);
   assert.equal(room.phase, 'write');
   assert.deepEqual(room.secrets.written, {});
