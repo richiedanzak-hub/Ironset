@@ -1397,3 +1397,215 @@ details.fold[open] summary .chev { transform: rotate(90deg); }
 .howto-box.win { border-color: rgba(252, 211, 77, 0.45); background: rgba(252, 211, 77, 0.07); }
 .howto-box.win p { color: var(--text); }
 .howto-chip { margin-top: 10px; }
+
+/* ---------------------------------------------------------------- 🎄 Christmas (Santa's Secrets) */
+
+.mode-card.secrets {
+  grid-column: 1 / -1;
+  min-height: 0;
+  background:
+    radial-gradient(2px 2px at 18% 30%, #fff, transparent),
+    radial-gradient(2.5px 2.5px at 72% 22%, #fff, transparent),
+    radial-gradient(2px 2px at 88% 70%, #fffc, transparent),
+    radial-gradient(1.5px 1.5px at 40% 80%, #fffc, transparent),
+    linear-gradient(135deg, #d62f2f 0%, #a3171f 45%, #1f7a46 100%);
+  box-shadow: 0 14px 30px -14px rgba(214, 47, 47, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+html.xmas {
+  --bg: #071a10;
+  --bg-2: #0c2618;
+  --bg-3: #123521;
+  --surface: rgba(30, 96, 58, 0.42);
+  --surface-2: rgba(44, 122, 74, 0.42);
+  --line: rgba(255, 236, 205, 0.18);
+  --line-hi: rgba(255, 236, 205, 0.45);
+  --text: #fffaf0;
+  --muted: #e8dcc6;
+  --dim: #a8c4ab;
+  --purple: #2e8b57;
+  --violet: #36b37e;
+  --grape: #1f6b42;
+  --pink: #e23d3d;
+  --hot: #ff5b5b;
+  --gold: #ffd76a;
+  --coral: #ff8a8a;
+  --sky: #bfe9ff;
+  --grad-hot: linear-gradient(135deg, #ff6b6b 0%, #e02b2b 50%, #b3141c 100%);
+  --grad-card: linear-gradient(180deg, rgba(24, 86, 52, 0.62), rgba(9, 44, 26, 0.66));
+}
+html.xmas body {
+  background:
+    radial-gradient(900px 520px at 50% -160px, rgba(214, 47, 47, 0.45) 0%, rgba(214, 47, 47, 0) 70%),
+    radial-gradient(600px 420px at 110% 55%, rgba(255, 215, 106, 0.12), transparent 70%),
+    radial-gradient(600px 420px at -10% 90%, rgba(54, 179, 126, 0.2), transparent 70%),
+    var(--bg);
+  background-attachment: fixed;
+}
+/* Falling snow instead of the party sparkles, and baubles instead of diamonds. */
+html.xmas .sky::before,
+html.xmas .sky::after {
+  inset: -260px 0 0 -40px;
+  background-image:
+    radial-gradient(3px 3px at 20px 30px, #fff, transparent),
+    radial-gradient(2px 2px at 120px 80px, #ffffffd0, transparent),
+    radial-gradient(2.5px 2.5px at 210px 150px, #ffffffe0, transparent),
+    radial-gradient(2px 2px at 60px 200px, #ffffffb0, transparent),
+    radial-gradient(3px 3px at 270px 230px, #fff, transparent);
+  background-size: 300px 260px;
+  animation: snowfall 16s linear infinite;
+  opacity: 0.8;
+}
+html.xmas .sky::after { background-size: 420px 380px; animation: snowfall-slow 26s linear infinite; opacity: 0.45; }
+@keyframes snowfall { to { transform: translate3d(40px, 260px, 0); } }
+@keyframes snowfall-slow { to { transform: translate3d(-30px, 380px, 0); } }
+html.xmas .sky i { border-radius: 50%; width: 12px; height: 12px; }
+html.xmas .sky i:nth-child(1) { background: #e23d3d; box-shadow: 0 0 14px #e23d3d; }
+html.xmas .sky i:nth-child(2) { background: var(--gold); box-shadow: 0 0 14px var(--gold); }
+html.xmas .sky i:nth-child(3) { background: #36b37e; box-shadow: 0 0 14px #36b37e; }
+html.xmas .sky i:nth-child(4) { background: #e23d3d; box-shadow: 0 0 14px #e23d3d; }
+html.xmas .sky i:nth-child(5) { background: var(--gold); box-shadow: 0 0 14px var(--gold); }
+@media (prefers-reduced-motion: reduce) {
+  html.xmas .sky::before, html.xmas .sky::after { animation: none; }
+}
+
+html.xmas .dock { background: linear-gradient(to top, var(--bg) 55%, rgba(7, 26, 16, 0)); }
+html.xmas .btn-hot { box-shadow: 0 5px 0 #7a0d12, 0 14px 34px -10px rgba(226, 61, 61, 0.8); text-shadow: 0 1px 0 rgba(90, 0, 0, 0.35); }
+html.xmas .btn-hot:active:not([disabled]) { box-shadow: 0 2px 0 #7a0d12, 0 8px 20px -10px rgba(226, 61, 61, 0.8); }
+html.xmas .card-glow { border-color: rgba(255, 215, 106, 0.5); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 0 0 1px rgba(226, 61, 61, 0.25), 0 20px 60px -24px rgba(226, 61, 61, 0.6); }
+html.xmas .pill-hot { background: rgba(226, 61, 61, 0.18); border-color: rgba(255, 120, 120, 0.55); color: #ffd6d6; }
+html.xmas .input::placeholder { color: #8fae93; }
+html.xmas .input:focus { box-shadow: 0 0 0 4px rgba(226, 61, 61, 0.22); }
+html.xmas .seg { background: rgba(2, 14, 8, 0.5); }
+html.xmas .seg button.on { box-shadow: 0 6px 16px -8px rgba(226, 61, 61, 0.9); }
+html.xmas .avatar.off { box-shadow: 0 0 0 2px #4c6b52; }
+html.xmas .big-code b { background: rgba(2, 14, 8, 0.55); box-shadow: inset 0 -4px 0 rgba(226, 61, 61, 0.55); }
+html.xmas .code-chip small, html.xmas .section-head .tag { color: var(--muted); }
+html.xmas .sheet { background: linear-gradient(180deg, #164a2c, #0a2616 40%); box-shadow: 0 -30px 80px -20px rgba(226, 61, 61, 0.35); }
+html.xmas .sheet-backdrop { background: rgba(2, 10, 6, 0.72); }
+html.xmas .toast { background: #14422a; }
+html.xmas .toast.error { background: #5a1414; }
+html.xmas .progress { background: rgba(2, 14, 8, 0.6); }
+html.xmas .progress i { background: repeating-linear-gradient(-45deg, #e23d3d 0 10px, #fff 10px 20px); }
+html.xmas .wordmark { text-shadow: 0 0 30px rgba(226, 61, 61, 0.7); }
+html.xmas .podium-block { background: linear-gradient(180deg, #2fae66, #1b6b3f); box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.35), 0 20px 40px -20px rgba(47, 174, 102, 0.9); }
+html.xmas .podium-spot.first .podium-block { background: linear-gradient(180deg, #ff6b6b, #c41f26); }
+html.xmas .banner-big { text-shadow: 0 0 24px rgba(226, 61, 61, 0.7); }
+html.xmas .duel-title .hl, html.xmas .screen-title .hl { color: var(--gold); }
+html.xmas .eyebrow { color: var(--gold); }
+
+/* The secrets themselves: cream gift tags and letters to Santa. */
+.secret-quote { font: 600 1.25rem/1.35 var(--font-display); overflow-wrap: anywhere; }
+.secret-tag {
+  position: relative;
+  margin: 6px 6px 0;
+  padding: 26px 22px 24px;
+  border-radius: 22px 22px 22px 22px;
+  background: linear-gradient(180deg, #fffaf0, #f6e9cf);
+  color: #3a1d14;
+  text-align: center;
+  box-shadow: 0 0 0 4px rgba(226, 61, 61, 0.9), 0 0 0 7px #fff3, 0 24px 50px -18px rgba(0, 0, 0, 0.8);
+  transform: rotate(-1deg);
+  animation: unwrap 0.6s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+.secret-tag .secret-quote { font-size: 1.45rem; }
+.secret-tag.small { padding: 16px 18px; margin-top: 16px; transform: rotate(0.6deg); animation: none; }
+.secret-tag.small .secret-quote { font-size: 1.05rem; }
+.tag-hole { position: absolute; top: 10px; left: 50%; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: var(--bg); box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.5); }
+@keyframes unwrap { from { transform: rotate(-8deg) scale(0.6); opacity: 0; } }
+
+.xmas-letter { background: linear-gradient(180deg, #fffaf0, #f3e4c6); color: #3a1d14; border: 0; box-shadow: 0 0 0 3px rgba(255, 215, 106, 0.7), 0 24px 50px -20px rgba(0, 0, 0, 0.8); }
+.xmas-letter .letter-head { display: block; margin-bottom: 10px; font: 700 1.05rem var(--font-display); color: #a3171f; }
+.xmas-letter .muted { color: #7a5a48; }
+.xmas-letter .btn-quiet { color: #7a5a48; }
+.secret-input { width: 100%; min-height: 130px; resize: vertical; background: #fffdf7; color: #2a140c; border: 1.5px solid #e2cfa6; font: 600 1.08rem/1.4 var(--font-body); }
+.secret-input::placeholder { color: #b09a80 !important; }
+.secret-input:focus { border-color: #e23d3d; box-shadow: 0 0 0 4px rgba(226, 61, 61, 0.15); }
+
+.gift-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+  background:
+    linear-gradient(90deg, transparent 47%, rgba(255, 215, 106, 0.9) 47% 53%, transparent 53%) top / 100% 36px no-repeat,
+    linear-gradient(180deg, #d62f2f, #9e1820);
+  border: 0;
+  padding-top: 20px;
+}
+.gift-card .gift-bow { font-size: 3rem; line-height: 1; filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.4)); animation: popIn 0.5s cubic-bezier(0.34, 1.56, 0.64, 1); }
+.gift-card strong { font: 700 1.35rem var(--font-display); }
+.gift-card .secret-quote { margin: 6px 0 2px; padding: 14px 16px; border-radius: 16px; background: #fffaf0; color: #3a1d14; font-size: 1.05rem; }
+.gift-card .muted { color: #ffe1e1; }
+
+.mine-note { display: flex; flex-direction: column; gap: 4px; margin-top: 16px; padding: 14px; border-color: rgba(255, 215, 106, 0.55); }
+.mine-note strong { font: 700 1.1rem var(--font-display); color: var(--gold); }
+.mine-note span { font-weight: 700; font-size: 0.9rem; color: var(--muted); }
+
+.suspects { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 14px; }
+.suspect {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 12px 6px 10px;
+  border-radius: 20px;
+  border: 1.5px solid var(--line);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  transition: transform 0.12s, background 0.2s;
+}
+.suspect:active { transform: scale(0.95); }
+.suspect.on { background: rgba(226, 61, 61, 0.28); border-color: var(--gold); box-shadow: 0 0 0 3px rgba(255, 215, 106, 0.3); }
+.suspect-name { font-weight: 800; font-size: 0.88rem; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.suspect-check { position: absolute; top: 6px; right: 8px; color: var(--gold); font-size: 1.1rem; }
+
+.reveal-who { display: flex; flex-direction: column; align-items: center; gap: 8px; margin: 10px 0 4px; text-align: center; animation: popIn 0.5s cubic-bezier(0.34, 1.56, 0.64, 1); }
+.reveal-who .avatar { box-shadow: 0 0 0 4px var(--gold), 0 0 40px -4px var(--gold); }
+.reveal-name { font: 700 2.4rem var(--font-display); text-shadow: 0 0 26px rgba(255, 215, 106, 0.55); }
+.reveal-story { font-weight: 800; color: var(--gold); }
+
+.vote-secret {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  padding: 18px 18px 14px;
+  border-radius: 20px;
+  border: 0;
+  background: linear-gradient(180deg, #fffaf0, #f3e4c6);
+  color: #3a1d14;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  box-shadow: 0 0 0 2px rgba(255, 215, 106, 0.35), 0 18px 36px -20px rgba(0, 0, 0, 0.8);
+  transition: transform 0.12s;
+}
+.vote-secret:active:not(:disabled) { transform: scale(0.98); }
+.vote-secret .secret-quote { font-size: 1.08rem; }
+.vote-secret.on { box-shadow: 0 0 0 4px var(--gold), 0 0 30px -6px var(--gold); }
+.vote-secret.mine { opacity: 0.55; cursor: default; }
+.vote-by { display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: 0.85rem; color: #7a5a48; }
+.vote-star { position: absolute; top: 10px; right: 12px; font-size: 1.4rem; }
+
+.awards .award { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; padding: 20px 18px; }
+.award-title { font: 900 0.85rem var(--font-body); letter-spacing: 0.12em; text-transform: uppercase; color: var(--gold); }
+.awards .qz-winners { margin-top: 18px; }
+.award-name { font: 700 1.8rem var(--font-display); margin-top: 6px; }
+.award-meta { font-weight: 800; color: var(--muted); }
+.award.best { border-color: rgba(255, 215, 106, 0.6); box-shadow: 0 0 0 1px rgba(255, 215, 106, 0.3), 0 24px 50px -24px rgba(255, 215, 106, 0.5); }
+.award-secret { width: 100%; margin-top: 10px; }
+.award-secret .secret-quote { padding: 16px; border-radius: 16px; background: linear-gradient(180deg, #fffaf0, #f3e4c6); color: #3a1d14; font-size: 1.1rem; }
+.award-by { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 12px; font-weight: 800; }
+.small-award { padding: 14px 18px; }
+
+.recap-secret { padding: 14px 16px; }
+.recap-secret .secret-quote { font-size: 1rem; }
+.recap-by { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-weight: 800; font-size: 0.9rem; }
+.past-emoji { flex: none; width: 56px; height: 56px; display: grid; place-items: center; border-radius: 16px; font-size: 30px; background: linear-gradient(135deg, #d62f2f, #1f7a46); }

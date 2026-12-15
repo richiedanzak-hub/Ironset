@@ -4,6 +4,8 @@
 //   fill    battle games, while everyone adds picks to the hat
 //   battle  battle games, when the matchups start
 //   quiz    Who Sings It?, just before the first song
+//   secrets-write  Santa's Secrets, when everyone starts writing
+//   secrets-guess  Santa's Secrets, when the guessing starts
 import { html, useState, useEffect } from './lib.js';
 import { store } from './api.js';
 import { Sheet, ThemeBanner, noun, themeRule, useGame } from './ui.js';
@@ -13,10 +15,15 @@ export const GUIDE_TITLE = {
   fill: '🎩 How to play: fill the hat',
   battle: '⚔️ How the battle works',
   quiz: '🎤 How to play Who sings it?',
+  'secrets-write': "🎄 How to play Santa's Secrets",
+  'secrets-guess': '🕵️ How the guessing works',
 };
 
 // Which guide fits where the party is now.
-export const guideFor = (view) => (view.game === 'quiz' ? 'quiz' : view.phase === 'battle' || view.phase === 'final' ? 'battle' : 'fill');
+export const guideFor = (view) =>
+  view.game === 'quiz' ? 'quiz'
+  : view.game === 'secrets' ? (view.phase === 'lobby' || view.phase === 'write' ? 'secrets-write' : 'secrets-guess')
+  : view.phase === 'battle' || view.phase === 'final' ? 'battle' : 'fill';
 
 const TIES = {
   coin: 'A coin flip decides.',
@@ -149,9 +156,46 @@ function QuizGuide({ s, host }) {
   </div>`;
 }
 
+function secretsScoring(s) {
+  return html`<${Box} title="🏅 Scoring" rows=${[['+1', '🔍 Every right guess of who wrote a secret (yours doesn’t count)']]} />
+    <${Box} className="win" title="🏆 Two champions" lines=${[
+      '🔍 Top Detective: whoever guesses the most right.',
+      s.favorite ? '⭐ Best Secret: at the end, everyone votes for their favorite (not their own).' : null,
+      '🥸 And a Best Poker Face award for whoever fooled the most people.',
+    ]} />`;
+}
+
+function SecretsWriteGuide({ s }) {
+  return html`<div class="howto">
+    <${Steps} steps=${[
+      ['✍️', 'Write one secret', 'Something nobody here knows about you: a weird job, a strange talent, a story you’ve never told. Silly, funny or totally out there.'],
+      ['🤫', 'Keep it secret', 'Nobody sees who wrote what, so don’t tell, and don’t peek at anyone’s phone!'],
+      ['🎁', 'Wrap it up', 'Tap “Wrap it up”. You can change it until the guessing starts.'],
+      ['🕵️', 'Then: who wrote it?', 'The secrets come out one at a time, with no names, and everyone guesses who wrote each one.'],
+    ]} />
+    ${secretsScoring(s)}
+  </div>`;
+}
+
+function SecretsGuessGuide({ s }) {
+  return html`<div class="howto">
+    <${Steps} steps=${[
+      ['🎁', 'One secret at a time', 'Read it out loud for everyone!'],
+      ['👆', 'Guess who wrote it', 'Tap the person you think wrote it. You can change your mind until it’s revealed.'],
+      ['🤫', 'Is it yours?', 'Keep a straight face and pick someone anyway, so nobody can tell. Your own pick doesn’t count.'],
+      ['🎙️', 'The reveal', 'Then we find out who wrote it, and they tell everyone the story.'],
+      s.guessSeconds ? ['⏱', `${s.guessSeconds} seconds a secret`, 'Then it’s revealed, ready or not.'] : null,
+      s.favorite ? ['⭐', 'Last: the best secret', 'After the last one, everyone votes for their favorite secret of the night.'] : null,
+    ]} />
+    ${secretsScoring(s)}
+  </div>`;
+}
+
 export function Guide({ part }) {
   const { view } = useGame();
   const s = view.settings;
+  if (part === 'secrets-write') return html`<${SecretsWriteGuide} s=${s} />`;
+  if (part === 'secrets-guess') return html`<${SecretsGuessGuide} s=${s} />`;
   if (part === 'quiz') return html`<${QuizGuide} s=${s} host=${view.players.find((p) => p.host)?.name} />`;
   if (part === 'battle') return html`<${BattleGuide} s=${s} count=${view.battle ? view.battle.total + 1 : view.hatCount} />`;
   return html`<${FillGuide} s=${s} />`;

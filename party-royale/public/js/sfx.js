@@ -75,6 +75,14 @@ export const sfx = {
     tone(220, 0.32, { type: 'sawtooth', gain: 0.035, slide: 0.7 });
     buzz(80);
   },
+  // Sleigh bells.
+  jingle() {
+    for (let i = 0; i < 8; i++) tone(1568 + (i % 3) * 196, 0.09, { type: 'triangle', gain: 0.035, at: i * 0.07 });
+    buzz([15, 25, 15]);
+  },
+  drumroll() {
+    for (let i = 0; i < 16; i++) tone(110 + (i % 2) * 20, 0.05, { type: 'square', gain: 0.025, at: i * 0.055 });
+  },
   fanfare() {
     [523, 659, 784, 1047, 784, 1047].forEach((f, i) => tone(f, i === 5 ? 0.6 : 0.2, { type: 'square', gain: 0.045, at: i * 0.13 }));
     buzz([40, 60, 40, 60, 120]);

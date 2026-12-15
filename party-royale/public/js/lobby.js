@@ -28,7 +28,7 @@ export function ShareBody({ code }) {
     try {
       const about = theme ? ` Theme: ${themeTitle(theme)}.` : '';
       const game = partyView?.game;
-      const what = game === 'quiz' ? '🎤 Join our music quiz!' : settings?.kind === 'movie' ? '🎬 Join our movie night!' : '🎧 Join our music battle!';
+      const what = game === 'secrets' ? "🎄 Join our Christmas party: Santa's Secrets!" : game === 'quiz' ? '🎤 Join our music quiz!' : settings?.kind === 'movie' ? '🎬 Join our movie night!' : '🎧 Join our music battle!';
       await navigator.share({ title: 'Party Royale', text: `${what}${about} Party code: ${code}`, url: link });
     } catch {}
   };

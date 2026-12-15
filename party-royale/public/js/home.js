@@ -1,7 +1,7 @@
 // Screens outside a party: home, joining from a link, and "party's over".
 import { html, useState, useEffect } from './lib.js';
 import { request, session, profile } from './api.js';
-import { Avatar, ProfileForm, Sheet, Loading, toast, randomAvatar, themeEmoji, themeTitle } from './ui.js';
+import { Avatar, ProfileForm, Sheet, Loading, toast, randomAvatar, themeEmoji, themeTitle, useXmas } from './ui.js';
 import { pastParties } from './past.js';
 import { sfx } from './sfx.js';
 
@@ -19,7 +19,7 @@ function Wordmark() {
       <span class="hat">🎩</span>
     </div>
     <h1 class="wordmark">Party<span>Royale</span></h1>
-    <p class="tagline">Battle your movies and songs head‑to‑head, or race to name that song. Everyone plays on their own phone.</p>
+    <p class="tagline">Battle your movies and songs head‑to‑head, race to name that song, or guess who wrote each Christmas secret. Everyone plays on their own phone.</p>
   </div>`;
 }
 
@@ -27,6 +27,7 @@ const MODES = {
   movie: { title: 'Host a movie night', button: '🎬 Movie night', sub: 'Pick what to watch together' },
   song: { title: 'Host a music battle', button: '🎧 Music battle', sub: 'Songs, albums or artists' },
   quiz: { title: 'Host a music quiz', button: '🎤 Who sings it?', sub: 'A song plays: be the first to name it. Bet it all at the end', game: 'quiz' },
+  secrets: { title: "Host Santa's Secrets", button: "🎄 Santa's Secrets", sub: 'Everyone shares a secret nobody knows. Guess who wrote each one! 🎁', game: 'secrets' },
 };
 
 export function Home({ go }) {
@@ -83,11 +84,12 @@ export function Home({ go }) {
         <div class="how-step"><span class="how-num">⚔️</span><div><strong>Head-to-head</strong><span>Two come out of the hat, everyone votes on their phone, and the winner stays on.</span></div></div>
         <div class="how-step"><span class="how-num">👑</span><div><strong>Crown the champ</strong><span>Last one standing wins: where to stream the movie, or links to play the song.</span></div></div>
         <div class="how-step"><span class="how-num">🎤</span><div><strong>Or play Who sings it?</strong><span>A song plays and everyone races to name the artist or the song. Bet your points on the last one.</span></div></div>
+        <div class="how-step"><span class="how-num">🎄</span><div><strong>Or, at Christmas, Santa's Secrets</strong><span>Everyone writes a secret nobody knows about them, then guesses who wrote each one.</span></div></div>
       </div>
     </section>
 
     <${Sheet} open=${mode === 'host'} onClose=${() => setMode(null)} title=${MODES[kind].title}>
-      <${ProfileForm} value=${form} onChange=${setForm} onSubmit=${host} />
+      <${ProfileForm} value=${form} onChange=${setForm} onSubmit=${host} festive=${kind === 'secrets'} />
       <button class="btn btn-hot btn-block btn-xl" style=${{ marginTop: '22px' }} disabled=${busy} onClick=${host}>
         ${busy ? 'Setting up…' : 'Create party 🎉'}
       </button>
@@ -143,25 +145,28 @@ export function JoinScreen({ code, go, onJoined }) {
     }
   };
 
+  useXmas(info?.game === 'secrets');
   if (missing) return html`<${Gone} reason="missing" go=${go} />`;
   if (!info) return html`<main class="app no-dock"><${Loading} text="Finding the party" /></main>`;
 
   const hostName = info.host?.name;
+  const xmas = info.game === 'secrets';
   return html`<main class="app">
     <div class="card card-glow invite-card">
       ${info.host ? html`<${Avatar} p=${{ ...info.host, color: '#fcd34d' }} size=${64} crown />` : null}
       <p class="eyebrow">You're invited!</p>
-      <h1 class="invite-title">${[hostName ? `${hostName}'s` : '', info.game === 'quiz' ? 'music quiz' : info.kind === 'movie' ? 'movie night' : 'music battle'].filter(Boolean).join(' ').replace(/^./, (c) => c.toUpperCase())}</h1>
+      <h1 class="invite-title">${[hostName ? `${hostName}'s` : '', xmas ? 'Christmas party' : info.game === 'quiz' ? 'music quiz' : info.kind === 'movie' ? 'movie night' : 'music battle'].filter(Boolean).join(' ').replace(/^./, (c) => c.toUpperCase())}</h1>
       ${info.game === 'quiz' ? html`<p class="small muted">🎤 Who sings it? Name the song before anyone else</p>` : null}
+      ${xmas ? html`<p class="small muted">🎄 Santa's Secrets: share a secret, then guess who wrote each one</p>` : null}
       <div class="big-code" aria-label="Party code ${code}">${[...code].map((c) => html`<b>${c}</b>`)}</div>
       <p class="small muted" style=${{ marginTop: '10px' }}>
         ${info.players} ${info.players === 1 ? 'person' : 'people'} here ·
-        ${info.phase === 'lobby' ? ' getting ready' : info.phase === 'submit' ? ' filling the hat' : info.phase === 'battle' ? ' battling now' : info.phase === 'quiz' ? ' playing now' : info.game === 'quiz' ? ' just finished' : ' crowned a champ'}
+        ${{ lobby: ' getting ready', submit: ' filling the hat', battle: ' battling now', quiz: ' playing now', write: ' writing secrets', guess: ' guessing now', vote: ' voting for the best secret' }[info.phase] || (info.game === 'battle' ? ' crowned a champ' : ' just finished')}
       </p>
       ${info.theme ? html`<p style=${{ marginTop: '12px' }}><span class="pill pill-gold">${themeEmoji(info.theme)} Theme: ${themeTitle(info.theme)}</span></p>` : null}
     </div>
     <div class="section">
-      <${ProfileForm} value=${form} onChange=${setForm} onSubmit=${join} />
+      <${ProfileForm} value=${form} onChange=${setForm} onSubmit=${join} festive=${xmas} />
     </div>
     <div class="dock">
       <button class="btn btn-hot btn-block btn-xl" disabled=${busy} onClick=${join}>${busy ? 'Joining…' : 'Join the party 🎉'}</button>

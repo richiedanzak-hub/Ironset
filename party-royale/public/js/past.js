@@ -3,9 +3,10 @@
 // parties after a few hours (and whenever it restarts), so the copy lives in
 // the phone's own storage.
 import { html } from './lib.js';
-import { Avatar, Cover, themeEmoji, themeTitle, noun } from './ui.js';
+import { Avatar, Cover, themeEmoji, themeTitle, noun, useXmas } from './ui.js';
 import { Recap } from './final.js';
 import { QuizRecap } from './quiz.js';
+import { SecretsRecap } from './secrets.js';
 
 const KEY = 'rr:past';
 const KEEP = 30;
@@ -13,7 +14,8 @@ const KEEP = 30;
 export function pastParties() {
   try {
     const list = JSON.parse(localStorage.getItem(KEY));
-    return Array.isArray(list) ? list.filter((p) => p?.id && (p.game === 'quiz' ? p.quiz?.scores?.length : p.entries?.[p.final?.winner])) : [];
+    const ok = (p) => (p.game === 'quiz' ? p.quiz?.scores?.length : p.game === 'secrets' ? p.secrets?.recap?.length : p.entries?.[p.final?.winner]);
+    return Array.isArray(list) ? list.filter((p) => p?.id && ok(p)) : [];
   } catch {
     return [];
   }
@@ -62,10 +64,25 @@ function PastList({ go }) {
     <header class="topbar"><button class="btn btn-quiet btn-sm" onClick=${() => go('/')}>← Home</button></header>
     <p class="eyebrow">Saved on this phone</p>
     <h1 class="screen-title">Past parties</h1>
-    <p class="screen-sub">Every party you finish is saved here: the champion and everyone's picks, or the quiz scores and songs.</p>
+    <p class="screen-sub">Every party you finish is saved here: the champion and everyone's picks, the quiz scores and songs, or the Christmas secrets.</p>
     ${list.length
       ? html`<div class="stack section">
           ${list.map((p) => {
+            if (p.game === 'secrets') {
+              const top = p.secrets.detectives[0];
+              const best = p.secrets.best[0];
+              return html`<button class="past-card" key=${p.id} onClick=${() => go(`/past/${encodeURIComponent(p.id)}`)}>
+                <span class="past-emoji" aria-hidden="true">🎄</span>
+                <span class="grow">
+                  <strong>🎄 Santa's Secrets</strong>
+                  <span>${top?.points ? `🔍 ${top.id === p.meId ? 'You were' : `${top.name} was`} Top Detective` : 'Nobody cracked a secret!'}</span>
+                  <span class="past-meta">
+                    ${when(p.at)} · ${p.secrets.recap.length} secrets · ${p.players} ${p.players === 1 ? 'player' : 'players'}${best ? ` · ⭐ Best Secret: ${best.author.id === p.meId ? 'yours' : `${best.author.name}'s`}` : ''}
+                  </span>
+                </span>
+                <span class="chev">›</span>
+              </button>`;
+            }
             if (p.game === 'quiz') {
               const top = p.quiz.scores[0];
               const songs = p.quiz.history.length;
@@ -105,6 +122,7 @@ function PastList({ go }) {
 
 function PastRecap({ id, go }) {
   const data = pastParties().find((p) => p.id === id);
+  useXmas(data?.game === 'secrets');
   if (!data) return html`<${PastList} go=${go} />`;
   const remove = () => {
     if (!confirm('Remove this party from this phone?')) return;
@@ -114,7 +132,7 @@ function PastRecap({ id, go }) {
   return html`<main class="app">
     <header class="topbar"><button class="btn btn-quiet btn-sm" onClick=${() => go('/past')}>← Past parties</button></header>
     <p class="past-when">${when(data.at)} · party ${data.code}</p>
-    ${data.game === 'quiz' ? html`<${QuizRecap} data=${data} />` : html`<${Recap} data=${data} />`}
+    ${data.game === 'quiz' ? html`<${QuizRecap} data=${data} />` : data.game === 'secrets' ? html`<${SecretsRecap} data=${data} />` : html`<${Recap} data=${data} />`}
     <div class="center section"><button class="btn btn-quiet btn-sm" onClick=${remove}>🗑️ Remove from this phone</button></div>
     <div class="dock">
       <button class="btn btn-hot btn-block btn-xl" onClick=${() => go('/')}>🎧 Start a new party</button>

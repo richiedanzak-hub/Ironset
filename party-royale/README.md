@@ -1,12 +1,13 @@
 # 🎉 Party Royale
 
-**Battle your movies and songs head‑to‑head, or race to name that song. Everyone plays on their own phone.**
+**Battle your movies and songs head‑to‑head, race to name that song, or guess who wrote each Christmas secret. Everyone plays on their own phone.**
 
-Three games:
+Four games:
 
 - **🎬 Movie night.** Everyone adds movies they'd like to watch. The winner is tonight's movie, with where to stream it.
 - **🎧 Music battle.** Everyone adds songs (or albums, or artists) they love. Play the 30-second previews and crown the anthem of the night.
 - **🎤 Who sings it?** A music quiz. A song plays and everyone races to type the artist (or the song). Bet your points on the last one. [More below](#-who-sings-it).
+- **🎄 Santa's Secrets.** The Christmas game. Everyone secretly writes something nobody knows about them, then everyone guesses who wrote each one. [More below](#-santas-secrets).
 
 How a battle goes:
 
@@ -49,6 +50,24 @@ A separate game from the battles: no hat, no picks. The game brings the songs.
 House rules: how hard (🙂 easy: the biggest hits everybody knows, 😎 medium: hits and fan favorites, 🔥 hard: deeper cuts and hidden gems; it goes by how popular each song is on Deezer, within the theme), what to name (🎤 the artist, 🎵 the song, or 🔀 take turns), how to answer (⌨️ type it, with hints, or 🔘 pick from four every time, for little ones, at full points), how many songs (5, 10, 15 or 20), time to answer (10–30 seconds, 30 by default), the theme (the same ready-made ones as the music battle, or your own genre, decade and vibe), clean songs only, and where the music plays.
 
 The songs: well-known ones that fit the theme, one per artist, each checked to make sure its preview plays. With a genre or decade in the theme, every song is checked against it before it's picked (playlists called "2000s rock" still slip in pop hits). The song's home is the earliest of the artist's own albums it's on (not a compilation): its genre is that album's, or what the artist is mostly filed under if Deezer didn't file the album, and its year is when that album came out. Songs that don't fit are left out, and so are songs whose genre can't be told. The wrong choices sound right on purpose: artists Deezer lists as similar to the right one, then others from the same lists about as well known and from around the same time (never ones that clearly don't fit the theme), and, when you name the song, other songs by the same artist (or by similar artists). Each song is switched to its original album and year once the game starts. Your phone never gets the answer before the reveal (not even a song id to look up), and only gets the four choices if you ask for a hint.
+
+## 🎄 Santa's Secrets
+
+The Christmas party game, with the whole app dressed for Christmas while it's on (falling snow, candy-cane red, evergreen and gold).
+
+1. **Write a secret.** Everyone writes one unique, silly, funny or just out-there story or fact about themselves that nobody knows. Stuck? Tap an idea ("The weirdest job I ever had was…"). It's private: nobody sees anyone else's, and you can change yours until the guessing starts.
+2. **Guess who wrote it.** When everyone's in, the host starts the guessing. The secrets come out one at a time, in a random order, with no names. Read it out loud, then everyone taps who they think wrote it (and can change their mind until the reveal). The writer picks someone too, so nobody can tell whose it is from who's still guessing; their own pick doesn't count.
+3. **The reveal.** "It was… Mom!", what everyone guessed, and the writer tells the story.
+4. **Vote for the best secret.** After the last one, everyone votes for their favorite (not their own).
+
+Two champions:
+
+| | |
+| --- | --- |
+| 🔍 **Top Detective** | The most right guesses (a point each) |
+| ⭐ **Best Secret** | The most votes |
+
+There's also a 🥸 **Best Poker Face** award for whoever fooled the most people, and a recap of every secret with who wrote it, how many guessed it and its votes. It takes at least 3 secrets to play. House rules: an optional timer for each guess (30, 60 or 90 seconds) and the best-secret vote on or off. Who wrote what stays on the server until each reveal, so no phone can peek.
 
 ## What's in a battle
 
@@ -120,11 +139,12 @@ npm run dev     # restart on changes
 server.js              start the server
 src/game.js            the battle rules, and what both games share (pure, fully tested)
 src/quiz.js            Who sings it? rules (pure, fully tested)
+src/secrets.js         Santa's Secrets rules (pure, fully tested)
 src/app.js             HTTP API, static files, live updates (Server-Sent Events)
 src/music.js           Deezer / iTunes / song.link / built-in music list
 src/movies.js          TMDB / iTunes / built-in movie list
 src/*-catalog.js       the built-in backup lists
-public/js/             the app screens (home, lobby, submit, ideas, battle, final, quiz, past parties)
+public/js/             the app screens (home, lobby, submit, ideas, battle, final, quiz, secrets, past parties)
 ```
 
 | Variable | What it does |

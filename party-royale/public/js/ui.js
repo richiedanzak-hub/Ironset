@@ -1,12 +1,33 @@
 // Shared building blocks: avatars, covers and posters, previews, sheets, toasts, confetti, timers.
-import { html, useState, useEffect, useRef, createContext, useContext } from './lib.js';
+import { html, useState, useEffect, useLayoutEffect, useRef, createContext, useContext } from './lib.js';
 import { request } from './api.js';
 
 export const GameCtx = createContext(null);
 export const useGame = () => useContext(GameCtx);
 
 export const AVATARS = ['🍿', '🎬', '🎧', '🎸', '🎤', '🥁', '🎹', '🎷', '🎺', '🎻', '🪩', '🦄', '🐸', '🦊', '🐼', '🐯', '🦁', '🐙', '👻', '🤖', '👽', '🤠', '🥷', '🦖', '🐶', '🐱', '🐧', '🦉', '🌈', '⭐', '🔥', '👑', '🧙', '🦸'];
+export const XMAS_AVATARS = ['🎅', '🤶', '🧝', '⛄', '🦌', '🎄', '🎁', '🍪'];
 export const randomAvatar = () => AVATARS[Math.floor(Math.random() * AVATARS.length)];
+
+// Santa's Secrets dresses the whole app for Christmas while it's on screen.
+// Before the first paint (no flash of the usual colors), and counted, so a
+// screen handing over to another festive one doesn't switch it off.
+let xmasHolds = 0;
+function dressForChristmas(on) {
+  document.documentElement.classList.toggle('xmas', on);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', on ? '#071a10' : '#0f0726');
+}
+export function useXmas(on) {
+  useLayoutEffect(() => {
+    if (!on) return;
+    xmasHolds += 1;
+    dressForChristmas(true);
+    return () => {
+      xmasHolds -= 1;
+      if (!xmasHolds) dressForChristmas(false);
+    };
+  }, [on]);
+}
 
 // ------------------------------------------------------------ movies and music
 
@@ -343,7 +364,8 @@ export function Avatar({ p, size = 40, off, badge, crown, className = '' }) {
   >${p.avatar}${crown ? html`<span class="crown">👑</span>` : null}${badge ? html`<span class="badge">${badge}</span>` : null}</span>`;
 }
 
-export function ProfileForm({ value, onChange, onSubmit }) {
+export function ProfileForm({ value, onChange, onSubmit, festive = false }) {
+  const looks = festive ? [...XMAS_AVATARS, ...AVATARS] : AVATARS;
   return html`<div class="stack" style=${{ gap: '20px' }}>
     <label class="field">
       <span class="label">What should we call you?</span>
@@ -361,7 +383,7 @@ export function ProfileForm({ value, onChange, onSubmit }) {
     <div class="field">
       <span class="label">Pick your look</span>
       <div class="avatar-grid" role="radiogroup" aria-label="Avatar">
-        ${AVATARS.map(
+        ${looks.map(
           (a) => html`<button
             type="button"
             class="avatar-pick ${value.avatar === a ? 'on' : ''}"
@@ -480,7 +502,9 @@ export function Countdown({ endsAt, offset, prefix = '⏱' }) {
 
 // ------------------------------------------------------------ confetti
 
-export function Confetti({ burst = 0 }) {
+export const XMAS_COLORS = ['#e23d3d', '#ffffff', '#ffd76a', '#2fae66', '#ff8a8a', '#e9f6ff'];
+
+export function Confetti({ burst = 0, colors: palette = null }) {
   const ref = useRef(null);
   useEffect(() => {
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -489,7 +513,7 @@ export function Confetti({ burst = 0 }) {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     canvas.width = innerWidth * dpr;
     canvas.height = innerHeight * dpr;
-    const colors = ['#ff5fa2', '#fcd34d', '#a78bfa', '#67e8f9', '#34d399', '#ffffff', '#fb923c'];
+    const colors = palette || ['#ff5fa2', '#fcd34d', '#a78bfa', '#67e8f9', '#34d399', '#ffffff', '#fb923c'];
     const bits = Array.from({ length: 170 }, () => ({
       x: Math.random() * canvas.width,
       y: -Math.random() * canvas.height * 0.7,

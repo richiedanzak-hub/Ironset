@@ -1,8 +1,9 @@
 // Party Royale game engine: movies, songs, albums or artists.
 //
-// There are two games. This file is the battle (and everything both games
+// There are three games. This file is the battle (and everything the games
 // share: players, hosts, presence). Who Sings It?, the music quiz, has its
-// own rules in quiz.js; a room's `game` says which one it plays.
+// own rules in quiz.js, and Santa's Secrets, the Christmas game, in
+// secrets.js; a room's `game` says which one it plays.
 //
 // A room is a plain object. Everything in here is synchronous and depends only
 // on the arguments (`now` for time, `rng` for randomness), so the rules can be
@@ -23,6 +24,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { QUIZ_DEFAULTS, cleanQuizSettings, forgetPlayer, quizAct, quizDone, quizView, settleQuiz, startQuiz } from './quiz.js';
+import { SECRETS_DEFAULTS, cleanSecretsSettings, forgetSecretsPlayer, secretsAct, secretsDone, secretsView, settleSecrets } from './secrets.js';
 
 export const LIMITS = { players: 30, entries: 400, name: 20, title: 150 };
 export const PRESENCE_GRACE_MS = 15_000;   // a dropped phone counts as "here" this long
@@ -240,17 +242,22 @@ function findDuplicate(room, item, exceptId) {
 // ---------------------------------------------------------------- rooms & players
 
 // `init` can set the opening rules, e.g. { kind: 'movie' } for a movie night,
-// or { game: 'quiz' } for Who Sings It?
+// { game: 'quiz' } for Who Sings It? or { game: 'secrets' } for Santa's Secrets.
+export const GAMES = ['battle', 'quiz', 'secrets'];
+
 export function createRoom(code, now, init = {}) {
-  const quiz = init?.game === 'quiz';
+  const game = GAMES.includes(init?.game) ? init.game : 'battle';
   return {
     code,
-    game: quiz ? 'quiz' : 'battle',
+    game,
     createdAt: now,
     updatedAt: now,
     v: 0,
     hostId: null,
-    settings: quiz ? cleanQuizSettings(QUIZ_DEFAULTS, init) : cleanSettings(DEFAULT_SETTINGS, init),
+    settings:
+      game === 'quiz' ? cleanQuizSettings(QUIZ_DEFAULTS, init)
+      : game === 'secrets' ? cleanSecretsSettings(SECRETS_DEFAULTS, init)
+      : cleanSettings(DEFAULT_SETTINGS, init),
     players: {},
     order: [],
     alumni: {},      // players who left, so their picks can still be credited
@@ -261,6 +268,7 @@ export function createRoom(code, now, init = {}) {
     battle: null,
     quiz: null,      // Who Sings It?
     loading: false,  // Who Sings It?: the server is finding the songs
+    secrets: null,   // Santa's Secrets
     final: null,
   };
 }
@@ -341,6 +349,7 @@ function removePlayer(room, pid, now, rng) {
     delete room.battle.votes[pid];
   }
   forgetPlayer(room, pid);
+  forgetSecretsPlayer(room, pid);
   if (room.hostId === pid) {
     const next = activePlayers(room)[0] || playerList(room)[0];
     room.hostId = next ? next.id : null;
@@ -575,6 +584,7 @@ function nextMatchup(room, now, rng) {
 // Automatic transitions: everyone done adding, everyone voted, timers.
 function settle(room, now, rng) {
   if (room.game === 'quiz') return settleQuiz(room, now, rng);
+  if (room.game === 'secrets') return settleSecrets(room, now);
   let changed = false;
   if (room.phase === 'submit') {
     const count = entryCount(room);
@@ -635,9 +645,10 @@ export function act(room, pid, action, now, rng = Math.random) {
   const type = action?.type;
   let out = {};
 
-  // Who Sings It? has its own moves; the shared ones (names, hosts, leaving) are below.
-  if (room.game === 'quiz' && !SHARED_MOVES.has(type)) {
-    out = quizAct(room, pid, action, now, rng);
+  // Who Sings It? and Santa's Secrets have their own moves; the shared ones
+  // (names, hosts, leaving) are below.
+  if (room.game !== 'battle' && !SHARED_MOVES.has(type)) {
+    out = room.game === 'quiz' ? quizAct(room, pid, action, now, rng) : secretsAct(room, pid, action, now, rng);
     settle(room, now, rng);
     bump(room, now);
     return out;
@@ -646,6 +657,7 @@ export function act(room, pid, action, now, rng = Math.random) {
   switch (type) {
     case 'profile': {
       if (room.game === 'quiz') requirePhase(room, 'lobby');
+      else if (room.game === 'secrets') requirePhase(room, 'lobby', 'write');
       else requirePhase(room, 'lobby', 'submit');
       const name = cleanText(action.name, LIMITS.name) || me.name;
       const clash = playerList(room).find((p) => p.id !== pid && p.name.toLowerCase() === name.toLowerCase());
@@ -947,7 +959,8 @@ export function viewFor(room, pid, now) {
       count: counts[p.id] || 0,
       ready: room.phase === 'submit' ? p.ready : false,
       // Voted in this matchup. In the quiz: answered this song, or placed a bet.
-      voted: quiz ? quizDone(room, p.id) : room.phase === 'battle' ? hasVoted(room, p.id) : false,
+      // In Santa's Secrets: wrote a secret, guessed this one, or voted for a favorite.
+      voted: quiz ? quizDone(room, p.id) : room.game === 'secrets' ? secretsDone(room, p.id) : room.phase === 'battle' ? hasVoted(room, p.id) : false,
     })),
     hatCount: entryCount(room),
     mine: picksOf(room, pid)
@@ -958,6 +971,12 @@ export function viewFor(room, pid, now) {
   if (quiz) {
     view.loading = !!room.loading;
     view.quiz = quizView(room, pid, now);
+    if (room.phase === 'final') view.final = { at: room.final.at };
+    return view;
+  }
+
+  if (room.game === 'secrets') {
+    view.secrets = secretsView(room, pid);
     if (room.phase === 'final') view.final = { at: room.final.at };
     return view;
   }

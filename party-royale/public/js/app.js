@@ -1,7 +1,7 @@
 // Party Royale: app shell, routing and the live party connection.
 import { html, render, useState, useEffect, useRef, useCallback } from './lib.js';
 import { session, subscribe, sendAction } from './api.js';
-import { Avatar, GameCtx, Loading, Sheet, Toasts, toast, useGame } from './ui.js';
+import { Avatar, GameCtx, Loading, Sheet, Toasts, toast, useGame, useXmas } from './ui.js';
 import { Home, JoinScreen, Gone } from './home.js';
 import { Lobby, RulesCard, ShareBody } from './lobby.js';
 import { Submit } from './submit.js';
@@ -9,6 +9,7 @@ import { Battle } from './battle.js';
 import { Final } from './final.js';
 import { QuizFinal, QuizGame, QuizIntro, QuizLobby, QuizRules } from './quiz.js';
 import { GuideSheet, guideFor } from './howto.js';
+import { SecretsFinal, SecretsGuess, SecretsLobby, SecretsRules, SecretsVote, SecretsWrite } from './secrets.js';
 import { Past } from './past.js';
 import { sfx } from './sfx.js';
 
@@ -67,9 +68,11 @@ function MenuSheet({ open, onClose, show, leave, go }) {
   const { view, act } = useGame();
   const [muted, setMuted] = useState(sfx.muted);
   const quiz = view.game === 'quiz';
-  const canRules = view.me.host && (view.phase === 'lobby' || (!quiz && view.phase === 'submit'));
+  const secrets = view.game === 'secrets';
+  const canRules = view.me.host && (view.phase === 'lobby' || (view.game === 'battle' && view.phase === 'submit'));
   const restart = () => {
-    if (confirm(quiz ? 'Start over? Everyone goes back to the lobby and the scores are wiped.' : 'Start over? Everyone goes back to the lobby and the hat is emptied.')) {
+    const what = quiz ? 'the scores are wiped' : secrets ? 'everyone’s secrets are cleared' : 'the hat is emptied';
+    if (confirm(`Start over? Everyone goes back to the lobby and ${what}.`)) {
       onClose();
       act({ type: 'again' });
     }
@@ -97,6 +100,7 @@ function Party({ code, go }) {
   const [sheet, setSheet] = useState(null);
   const offset = useRef(0);
   const seen = useRef(null);
+  useXmas(view?.game === 'secrets');
 
   useEffect(() => {
     if (!sess) return;
@@ -169,16 +173,19 @@ function Party({ code, go }) {
 
   const ctx = { view, act, code, sess, offset, status };
   const quiz = view.game === 'quiz';
+  const secrets = view.game === 'secrets';
   const Screen = quiz
     ? { lobby: QuizLobby, quiz: view.quiz?.stage === 'intro' ? QuizIntro : QuizGame, final: QuizFinal }[view.phase]
-    : { lobby: Lobby, submit: Submit, battle: Battle, final: Final }[view.phase];
+    : secrets
+      ? { lobby: SecretsLobby, write: SecretsWrite, guess: SecretsGuess, vote: SecretsVote, final: SecretsFinal }[view.phase]
+      : { lobby: Lobby, submit: Submit, battle: Battle, final: Final }[view.phase];
   return html`<${GameCtx.Provider} value=${ctx}>
     <main class="app">
       <${TopBar} open=${setSheet} />
       <${Screen} />
     </main>
     <${Sheet} open=${sheet === 'share'} onClose=${() => setSheet(null)} title="Invite the crew"><${ShareBody} code=${code} /></${Sheet}>
-    <${Sheet} open=${sheet === 'rules'} onClose=${() => setSheet(null)} title=${quiz ? 'Quiz rules' : 'House rules'}>${quiz ? html`<${QuizRules} />` : html`<${RulesCard} />`}</${Sheet}>
+    <${Sheet} open=${sheet === 'rules'} onClose=${() => setSheet(null)} title=${quiz ? 'Quiz rules' : 'House rules'}>${quiz ? html`<${QuizRules} />` : secrets ? html`<${SecretsRules} />` : html`<${RulesCard} />`}</${Sheet}>
     <${CrewSheet} open=${sheet === 'crew'} onClose=${() => setSheet(null)} />
     <${GuideSheet} part=${guideFor(view)} open=${sheet === 'guide'} onClose=${() => setSheet(null)} />
     <${MenuSheet} open=${sheet === 'menu'} onClose=${() => setSheet(null)} show=${setSheet} leave=${leave} go=${go} />
