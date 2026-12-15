@@ -80,11 +80,11 @@ export function Home({ go }) {
     <section class="section card">
       <div class="section-head"><h2>How it works</h2></div>
       <div class="how">
-        <div class="how-step"><span class="how-num">🎩</span><div><strong>Fill the hat</strong><span>Everyone secretly adds movies, or songs, albums or artists they love.</span></div></div>
-        <div class="how-step"><span class="how-num">⚔️</span><div><strong>Head-to-head</strong><span>Two come out of the hat, everyone votes on their phone, and the winner stays on.</span></div></div>
-        <div class="how-step"><span class="how-num">👑</span><div><strong>Crown the champ</strong><span>Last one standing wins: where to stream the movie, or links to play the song.</span></div></div>
-        <div class="how-step"><span class="how-num">🎤</span><div><strong>Or play Who sings it?</strong><span>A song plays and everyone races to name the artist or the song. Bet your points on the last one.</span></div></div>
-        <div class="how-step"><span class="how-num">🎄</span><div><strong>Or, at Christmas, Santa's Secrets</strong><span>Everyone writes a secret nobody knows about them, then guesses who wrote each one.</span></div></div>
+        <div class="how-step"><span class="how-num">🎩</span><div><strong>Fill the hat</strong><span>Everyone secretly adds movies or music.</span></div></div>
+        <div class="how-step"><span class="how-num">⚔️</span><div><strong>Head-to-head</strong><span>Everyone votes. Winners move on.</span></div></div>
+        <div class="how-step"><span class="how-num">👑</span><div><strong>Crown the champ</strong><span>The last one standing wins.</span></div></div>
+        <div class="how-step"><span class="how-num">🎤</span><div><strong>Or play Who sings it?</strong><span>A song plays. Race to name it.</span></div></div>
+        <div class="how-step"><span class="how-num">🎄</span><div><strong>Or, at Christmas, Santa's Secrets</strong><span>Guess who wrote each secret.</span></div></div>
       </div>
     </section>
 

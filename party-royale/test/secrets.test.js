@@ -37,10 +37,10 @@ const next = (room, host) => game.act(room, host, { type: 'next', index: room.se
 test("santa's secrets: its own kind of party, with its own rules", () => {
   const { room, ids } = party();
   assert.equal(room.game, 'secrets');
-  assert.deepEqual([room.settings.guessSeconds, room.settings.favorite], [0, true]);
-  game.act(room, ids[0], { type: 'settings', settings: { guessSeconds: 60, favorite: false } }, T0);
-  game.act(room, ids[0], { type: 'settings', settings: { guessSeconds: 7 } }, T0);
-  assert.deepEqual([room.settings.guessSeconds, room.settings.favorite], [60, false], 'only the offered choices');
+  assert.deepEqual([room.settings.guessSeconds, room.settings.favorite, room.settings.pokerFace], [0, true, true]);
+  game.act(room, ids[0], { type: 'settings', settings: { guessSeconds: 60, favorite: false, pokerFace: false } }, T0);
+  game.act(room, ids[0], { type: 'settings', settings: { guessSeconds: 7, pokerFace: 'yes' } }, T0);
+  assert.deepEqual([room.settings.guessSeconds, room.settings.favorite, room.settings.pokerFace], [60, false, false], 'only the offered choices');
   assert.throws(() => game.act(room, ids[1], { type: 'settings', settings: { guessSeconds: 30 } }, T0), /Only the host/);
   assert.throws(() => game.act(room, ids[1], { type: 'start' }, T0), /Only the host/);
   assert.throws(() => game.act(room, ids[0], { type: 'add', item: { title: 'x' } }, T0), /not available/);
@@ -172,8 +172,9 @@ test('the best secret vote, then the champions', () => {
   assert.equal(f.detectives.find((x) => x.id === dad).points, 1, 'Dad was right once: about Kid');
   assert.deepEqual(f.best.map((x) => name(x.id)).sort(), ['Dad', 'Gran'], 'a tie: two Best Secrets');
   assert.equal(f.best[0].votes, 2);
-  assert.ok(f.pokerFace.length >= 1);
-  assert.ok(f.pokerFace.every((x) => x.fooled === Math.max(...f.recap.map((r) => r.fooled))));
+  // Dad's and Gran's secrets each fooled two people: two Best Poker Faces.
+  assert.deepEqual(f.pokerFace.map((x) => name(x.id)).sort(), ['Dad', 'Gran']);
+  assert.ok(f.pokerFace.every((x) => x.fooled === 2 && x.text));
   assert.equal(f.recap.length, 4);
   assert.deepEqual(f.recap.map((r) => r.text).sort(), Object.values(SECRETS).sort());
 });
@@ -197,6 +198,18 @@ test('without the favorite vote, the last reveal goes straight to the results; t
   game.act(other.room, other.ids[1], { type: 'favorite', author: other.ids[0] }, T0, rng);
   game.act(other.room, other.ids[0], { type: 'finish' }, T0, rng);
   assert.equal(other.room.phase, 'final');
+});
+
+test('the Best Poker Face can be switched off', () => {
+  const { room, ids } = toGuessing(['Mom', 'Dad', 'Kid'], { favorite: false, pokerFace: false });
+  for (let i = 0; i < 3; i++) {
+    for (const pid of ids) guess(room, pid, ids.find((p) => p !== pid && p !== author(room)) || ids.find((p) => p !== pid));
+    next(room, ids[0]);
+  }
+  assert.equal(room.phase, 'final');
+  const f = game.viewFor(room, ids[0], T0).secrets;
+  assert.deepEqual(f.pokerFace, []);
+  assert.ok(f.recap.some((r) => r.fooled > 0), 'people were fooled, but nobody is crowned for it');
 });
 
 test('people coming and going', () => {

@@ -1,5 +1,6 @@
 // Santa's Secrets, the Christmas game: everyone writes a secret nobody knows,
-// then guesses who wrote each one, and at the end votes for the best secret.
+// then guesses who wrote each one. Crowns at the end for the Top Detective,
+// the Best Secret (by vote) and the Best Poker Face (fooled the most people).
 import { html, useState, useEffect, useMemo, useRef } from './lib.js';
 import { Avatar, Confetti, Countdown, Seg, Sheet, XMAS_COLORS, places, useGame } from './ui.js';
 import { ShareBody, WhosHere } from './lobby.js';
@@ -10,21 +11,113 @@ import { sfx } from './sfx.js';
 
 const listNames = (names) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} & ${names.at(-1)}` : names[0] || '');
 
-// A nudge for anyone stuck on what to write.
-const PROMPTS = [
-  'The weirdest job I ever had was',
-  'A famous person I once met is',
-  'My most useless talent is',
-  'As a kid, I once got away with',
-  'Something I believed way too long as a kid:',
-  'The most embarrassing thing that happened to me at Christmas:',
-  'The strangest place I ever fell asleep was',
-  'A food everyone loves that I secretly can’t stand:',
-  'The worst present I ever gave (or got) was',
-  'I have a totally irrational fear of',
-  'The closest I came to being famous was',
-  'Something I’ve never told anyone in this room:',
+// Ideas for anyone stuck on what to write: sentence starters, by topic.
+export const IDEAS = [
+  { id: 'xmas', label: '🎄 Christmas', prompts: [
+    'The weirdest present I ever got was',
+    'The worst present I ever gave was',
+    'My most embarrassing Christmas moment:',
+    'A Christmas tradition I secretly can’t stand:',
+    'One Christmas, I accidentally',
+    'I once secretly re-gifted',
+    'The strangest thing I’ve done at a holiday party:',
+  ] },
+  { id: 'kid', label: '👶 Growing up', prompts: [
+    'As a kid, I once got away with',
+    'Something I believed way too long as a kid:',
+    'My weirdest childhood nickname was',
+    'As a kid, I was totally obsessed with',
+    'The worst trouble I ever got into at school:',
+    'When I was little, I wanted to be',
+    'My imaginary friend was',
+  ] },
+  { id: 'oops', label: '😳 Embarrassing', prompts: [
+    'My most embarrassing moment ever:',
+    'I once got stuck in',
+    'The silliest way I’ve ever hurt myself:',
+    'The most embarrassing thing I’ve said out loud:',
+    'I once walked around all day with',
+    'I once waved at someone who',
+    'The strangest place I ever fell asleep was',
+  ] },
+  { id: 'trip', label: '🌍 Adventures', prompts: [
+    'The strangest place I’ve ever been is',
+    'I once got completely lost in',
+    'The wildest thing I’ve done on vacation:',
+    'I once missed a flight (or a train) because',
+    'The most daring thing I’ve ever done:',
+    'A place I’ve been that nobody here knows about:',
+    'My closest call ever:',
+  ] },
+  { id: 'quirk', label: '🤹 Talents & quirks', prompts: [
+    'My most useless talent is',
+    'A weird trick I can do:',
+    'I have a totally irrational fear of',
+    'I secretly collect',
+    'A strange habit of mine:',
+    'I’m secretly really good at',
+    'Something I know by heart for no reason:',
+  ] },
+  { id: 'food', label: '🍪 Food', prompts: [
+    'A food everyone loves that I secretly can’t stand:',
+    'The weirdest food combo I love:',
+    'The most I’ve ever eaten in one go:',
+    'My worst kitchen disaster:',
+    'The strangest thing I’ve ever eaten:',
+    'A snack I hide from everyone:',
+    'I once ate something that wasn’t meant for me:',
+  ] },
+  { id: 'work', label: '💼 Jobs & school', prompts: [
+    'The weirdest job I ever had was',
+    'My first paycheck went on',
+    'My worst job interview:',
+    'I once got sent to the principal’s office for',
+    'A job I almost had:',
+    'I once got in trouble at work for',
+    'The class I nearly failed was',
+  ] },
+  { id: 'fame', label: '⭐ Fame & luck', prompts: [
+    'A famous person I once met is',
+    'The closest I came to being famous was',
+    'I was once on TV (or in the paper) for',
+    'The luckiest thing that ever happened to me:',
+    'I once won',
+    'Something that sounds made up but really happened to me:',
+    'A famous person I’ve been mistaken for:',
+  ] },
+  { id: 'pets', label: '🐾 Animals', prompts: [
+    'The strangest pet I’ve ever had was',
+    'An animal once chased me because',
+    'I once got bitten (or pecked) by',
+    'An animal I’m secretly scared of:',
+    'I once rescued',
+    'The wildest animal I’ve ever touched:',
+    'I once named a pet',
+  ] },
+  { id: 'fess', label: '🙊 Confessions', prompts: [
+    'Something I’ve never told anyone in this room:',
+    'I still haven’t owned up to',
+    'I once pretended to be',
+    'A secret I’ve kept since I was a kid:',
+    'I once broke something and blamed',
+    'A fib I told that went way too far:',
+    'Something I do when nobody’s watching:',
+  ] },
 ];
+
+// The crowns this party hands out, by its house rules.
+export const crownsFor = (s) => ['🔍 Top Detective', s.favorite ? '⭐ Best Secret' : null, s.pokerFace ? '🥸 Best Poker Face' : null].filter(Boolean);
+
+function sleepsTillChristmas(now = new Date()) {
+  if (now.getMonth() !== 11 || now.getDate() > 25) return null;
+  const n = 25 - now.getDate();
+  return n ? `🎅 ${n} ${n === 1 ? 'sleep' : 'sleeps'} till Christmas!` : '🎄 Merry Christmas!';
+}
+
+// A little tree with presents, glowing.
+const XmasArt = ({ small }) => html`<div class="xmas-art ${small ? 'small' : ''}" aria-hidden="true">
+  <span class="xa-gift">🎁</span><span class="xa-tree">🎄</span><span class="xa-gift g2">🎁</span>
+</div>`;
 
 function Faces({ people }) {
   return html`<div class="face-row">
@@ -51,10 +144,9 @@ function Detectives({ rows, meId, limit = Infinity }) {
 export function secretsSummary(s) {
   return [
     '✍️ One secret each',
-    s.guessSeconds ? `⏱ ${s.guessSeconds}s to guess each one` : '⏱ No time limit to guess',
-    '🔍 A point for every right guess',
-    s.favorite ? '⭐ Vote for the best secret at the end' : null,
-  ].filter(Boolean);
+    s.guessSeconds ? `⏱ ${s.guessSeconds}s a secret` : '⏱ No timer',
+    ...crownsFor(s),
+  ];
 }
 
 export function SecretsRules() {
@@ -67,18 +159,25 @@ export function SecretsRules() {
   if (!view.me.host || view.phase !== 'lobby') {
     return html`<div class="rules-summary">${secretsSummary(s).map((t) => html`<span class="pill">${t}</span>`)}</div>`;
   }
+  const onOff = (on) => (on ? 'on' : 'off');
   return html`<div class="card">
     <div class="rule rule-col">
-      <div class="rule-text"><strong>Time to guess each secret</strong><span>${s.guessSeconds ? 'Then the writer is revealed, ready or not' : 'No rush: it’s revealed once everyone has guessed (or when you say so)'}</span></div>
+      <div class="rule-text"><strong>⏱ Time to guess</strong><span>${s.guessSeconds ? 'Then it’s revealed, ready or not' : 'Revealed once everyone’s guessed'}</span></div>
       <${Seg} label="Time to guess" value=${s.guessSeconds}
         options=${[[0, 'No timer'], [30, '30s'], [60, '60s'], [90, '90s']]}
         onChange=${(v) => set({ guessSeconds: v })} />
     </div>
     <div class="rule rule-col">
-      <div class="rule-text"><strong>Best secret vote</strong><span>${s.favorite ? 'At the end, everyone votes for their favorite secret ⭐' : 'Off: just the Top Detective'}</span></div>
-      <${Seg} label="Best secret vote" value=${s.favorite ? 'on' : 'off'}
+      <div class="rule-text"><strong>⭐ Best Secret</strong><span>${s.favorite ? 'Everyone votes for a favorite at the end' : 'Off: no vote at the end'}</span></div>
+      <${Seg} label="Best Secret vote" value=${onOff(s.favorite)}
         options=${[['on', '⭐ On'], ['off', 'Off']]}
         onChange=${(v) => set({ favorite: v === 'on' })} />
+    </div>
+    <div class="rule rule-col">
+      <div class="rule-text"><strong>🥸 Best Poker Face</strong><span>${s.pokerFace ? 'Crowns whoever fooled the most people' : 'Off: no poker face crown'}</span></div>
+      <${Seg} label="Best Poker Face" value=${onOff(s.pokerFace)}
+        options=${[['on', '🥸 On'], ['off', 'Off']]}
+        onChange=${(v) => set({ pokerFace: v === 'on' })} />
     </div>
   </div>`;
 }
@@ -86,26 +185,28 @@ export function SecretsRules() {
 export function SecretsLobby() {
   const { view, act, code } = useGame();
   const host = view.players.find((p) => p.host);
+  const sleeps = sleepsTillChristmas();
+  const crowns = crownsFor(view.settings).length;
   const start = () => {
     sfx.jingle();
     act({ type: 'start' });
   };
   return html`<div>
-    <p class="eyebrow">🎄 Santa's Secrets</p>
-    <h1 class="screen-title">Get the crew in here</h1>
-    <p class="screen-sub">Everyone writes one secret nobody knows about them. Then we guess who wrote each one!</p>
+    <div class="xmas-hero">
+      <${XmasArt} />
+      <h1 class="xmas-logo">Santa's <span>Secrets</span></h1>
+      <p class="screen-sub">Write a secret. Guess who wrote each one.</p>
+      ${sleeps ? html`<span class="pill pill-gold xmas-sleeps">${sleeps}</span>` : null}
+    </div>
 
     <div class="card card-glow share-card section"><${ShareBody} code=${code} /></div>
     <${WhosHere} />
 
     <section class="section">
-      <div class="section-head"><h2>How it works</h2></div>
-      <div class="card">
-        <div class="how">
-          <div class="how-step"><span class="how-num">✍️</span><div><strong>Write a secret</strong><span>Something nobody here knows about you: silly, funny or totally out there. Nobody sees who wrote what.</span></div></div>
-          <div class="how-step"><span class="how-num">🕵️</span><div><strong>Guess who wrote it</strong><span>The secrets come out one at a time. A point for every right guess.</span></div></div>
-          <div class="how-step"><span class="how-num">🏆</span><div><strong>Two champions</strong><span>🔍 Top Detective for the most right guesses${view.settings.favorite ? ', and ⭐ Best Secret by vote' : ''}.</span></div></div>
-        </div>
+      <div class="xmas-steps">
+        <div><span aria-hidden="true">✍️</span><strong>Write</strong><small>a secret</small></div>
+        <div><span aria-hidden="true">🕵️</span><strong>Guess</strong><small>who wrote it</small></div>
+        <div><span aria-hidden="true">👑</span><strong>Win</strong><small>${crowns} ${crowns === 1 ? 'crown' : 'crowns'}</small></div>
       </div>
     </section>
 
@@ -118,7 +219,7 @@ export function SecretsLobby() {
       ${view.me.host
         ? html`<div>
             <button class="btn btn-gold btn-block btn-xl" onClick=${start}>🎁 Start: write your secrets</button>
-            <p class="dock-note">${view.players.length < 3 ? 'You’ll need at least 3 people. Late arrivals can still join.' : 'People who join later can still write one.'}</p>
+            <p class="dock-note">${view.players.length < 3 ? 'You need at least 3 people' : 'Late arrivals can still write one'}</p>
           </div>`
         : html`<div class="card center" style=${{ padding: '16px' }}>
             <strong class="dots">Waiting for ${host ? host.name : 'the host'} to start</strong>
@@ -129,6 +230,34 @@ export function SecretsLobby() {
 
 // ------------------------------------------------------------ writing
 
+// Topics to browse, or a random one.
+function Ideas({ onPick }) {
+  const [topic, setTopic] = useState(IDEAS[0].id);
+  const row = useRef(null);
+  const group = IDEAS.find((g) => g.id === topic) || IDEAS[0];
+  // Keep the chosen topic in view as the row scrolls sideways.
+  useEffect(() => {
+    const el = row.current;
+    const chip = el?.querySelector('.chip.on');
+    if (el && chip) el.scrollTo({ left: chip.offsetLeft - (el.clientWidth - chip.offsetWidth) / 2, behavior: 'smooth' });
+  }, [topic]);
+  const surprise = () => {
+    const all = IDEAS.flatMap((g) => g.prompts.map((p) => [g.id, p]));
+    const [id, p] = all[Math.floor(Math.random() * all.length)];
+    setTopic(id);
+    onPick(p);
+  };
+  return html`<section class="section ideas-box">
+    <div class="section-head"><h2>💡 Need ideas?</h2><button class="chip soft surprise" onClick=${surprise}>🎲 Surprise me</button></div>
+    <div class="idea-topics" ref=${row}>
+      ${IDEAS.map((g) => html`<button class="chip ${g.id === topic ? 'on' : ''}" key=${g.id} aria-pressed=${g.id === topic} onClick=${() => (sfx.tap(), setTopic(g.id))}>${g.label}</button>`)}
+    </div>
+    <div class="idea-sparks" key=${topic}>
+      ${group.prompts.map((p) => html`<button class="idea-spark" key=${p} onClick=${() => onPick(p)}><span>${p.replace(/:$/, '')}…</span><b aria-hidden="true">✍️</b></button>`)}
+    </div>
+  </section>`;
+}
+
 export function SecretsWrite() {
   const { view, act } = useGame();
   const sx = view.secrets;
@@ -137,6 +266,7 @@ export function SecretsWrite() {
   const [busy, setBusy] = useState(false);
   const [guide, setGuide] = useGuide('secrets-write', { delay: 400 });
   const box = useRef(null);
+  const idea = useRef('');
   const here = view.players.filter((p) => p.online);
   const waiting = here.filter((p) => !p.voted);
   const host = view.players.find((p) => p.host);
@@ -155,8 +285,13 @@ export function SecretsWrite() {
     sfx.whoosh();
     act({ type: 'guessing' });
   };
-  const usePrompt = (p) => {
+  // Start the letter with an idea (checking first if it would wipe out
+  // something they wrote themselves).
+  const takeIdea = (p) => {
+    const mine = text.trim();
+    if (mine && mine !== idea.current && !confirm('Swap what you wrote for this idea?')) return;
     sfx.tap();
+    idea.current = p;
     setText(`${p} `);
     setTimeout(() => {
       const el = box.current;
@@ -170,12 +305,13 @@ export function SecretsWrite() {
   return html`<div>
     <p class="eyebrow">🎄 Santa's Secrets</p>
     <h1 class="screen-title">Write your secret</h1>
-    <p class="screen-sub">One thing nobody here knows about you: silly, funny, or totally out there. Nobody will find out it's yours 🤫</p>
+    <p class="screen-sub">Something nobody here knows about you 🤫</p>
     <button class="chip soft howto-chip" onClick=${() => (sfx.tap(), setGuide(true))}>❓ How to play</button>
 
     ${open
       ? html`<div class="card section xmas-letter">
-            <span class="letter-head">📜 Dear Santa, here's my secret…</span>
+            <span class="letter-stamp" aria-hidden="true">🎅</span>
+            <span class="letter-head">Dear Santa, here's my secret…</span>
             <textarea class="input secret-input" ref=${box} rows="5" maxlength=${sx.max} value=${text}
               placeholder="e.g. I once got stuck in a revolving door for 20 minutes…"
               aria-label="Your secret" onInput=${(e) => setText(e.target.value)} />
@@ -188,15 +324,12 @@ export function SecretsWrite() {
               🎁 ${sx.mine ? 'Re-wrap it' : 'Wrap it up'}
             </button>
           </div>
-          <section class="section">
-            <div class="section-head"><h2>Need ideas?</h2><span class="tag">tap one to start</span></div>
-            <div class="wrap-chips">${PROMPTS.map((p) => html`<button class="chip" key=${p} onClick=${() => usePrompt(p)}>${p}…</button>`)}</div>
-          </section>`
+          <${Ideas} onPick=${takeIdea} />`
       : html`<div class="card section gift-card">
-          <span class="gift-bow" aria-hidden="true">🎁</span>
+          <span class="gift-bow" aria-hidden="true">🎀</span>
           <strong>Your secret is wrapped!</strong>
           <p class="secret-quote">“${sx.mine}”</p>
-          <p class="small muted">Only you can see this. Shh! 🤫</p>
+          <p class="small muted">Only you can see this 🤫</p>
           <button class="btn btn-ghost btn-sm" onClick=${() => (setText(sx.mine), setEditing(true))}>✏️ Change it</button>
         </div>`}
 
@@ -210,12 +343,12 @@ export function SecretsWrite() {
         ? html`<div>
             <button class="btn btn-gold btn-block btn-xl" disabled=${sx.count < sx.min} onClick=${start}>🕵️ Start guessing</button>
             <p class="dock-note">${sx.count < sx.min
-              ? `It takes at least ${sx.min} secrets (${sx.count} so far)`
+              ? `It takes ${sx.min} secrets (${sx.count} so far)`
               : waiting.length ? `Still writing: ${listNames(waiting.map((p) => p.name))}` : "Everyone's in! 🎄"}</p>
           </div>`
         : sx.mine && !editing
           ? html`<div class="card center" style=${{ padding: '14px' }}>
-              <strong class="dots">${waiting.length ? `Waiting on ${listNames(waiting.map((p) => p.name).slice(0, 3))}` : `Waiting for ${host ? host.name : 'the host'} to start the guessing`}</strong>
+              <strong class="dots">${waiting.length ? `Waiting on ${listNames(waiting.map((p) => p.name).slice(0, 3))}` : `Waiting for ${host ? host.name : 'the host'}`}</strong>
             </div>`
           : null}
     </div>
@@ -247,7 +380,7 @@ export function SecretsGuess() {
   const [guide, setGuide] = useGuide('secrets-guess', { delay: 300 });
   useEffect(() => setPending(null), [sx.index, sx.stage]);
 
-  // A drumroll for each new secret, sleigh bells for the reveal.
+  // A whoosh for each new secret, sleigh bells for the reveal.
   const heard = useRef({});
   useEffect(() => {
     const key = `${sx.index}:${sx.stage}`;
@@ -297,9 +430,9 @@ export function SecretsGuess() {
           ${sx.mine
             ? html`<div class="card center mine-note">
                 <strong>🤫 This one's yours!</strong>
-                <span>Keep a straight face, and pick someone anyway so nobody can tell. Your pick won't count.</span>
+                <span>Straight face! Pick someone anyway.</span>
               </div>`
-            : html`<p class="center small muted" style=${{ marginTop: '14px', fontWeight: 800 }}>Read it out loud, then tap who you think wrote it. You can change your mind until it's revealed.</p>`}
+            : html`<p class="center small muted" style=${{ marginTop: '14px', fontWeight: 800 }}>Read it out loud, then tap who wrote it</p>`}
           <div class="suspects">
             ${sx.candidates.map(
               (c) => html`<button class="suspect ${myGuess === c.id ? 'on' : ''}" key=${c.id} onClick=${() => pick(c.id)} aria-pressed=${myGuess === c.id}>
@@ -318,9 +451,13 @@ export function SecretsGuess() {
           </div>
         </div>`
       : html`<div key=${`reveal${sx.index}`}>
+          <${Confetti} burst=${`reveal${sx.index}`} colors=${XMAS_COLORS} />
           <div class="reveal-who">
             <span class="banner-sub">It was…</span>
-            <${Avatar} p=${r.author} size=${104} crown=${false} />
+            <div class="unwrap">
+              <span class="unwrap-gift" aria-hidden="true">🎁</span>
+              <${Avatar} p=${r.author} size=${104} crown=${false} />
+            </div>
             <h1 class="reveal-name">${r.author.id === meId ? 'You!' : `${r.author.name}!`}</h1>
             <p class="reveal-story">🎙️ ${r.author.id === meId ? 'Tell everyone the story!' : `${r.author.name}, tell us the story!`}</p>
           </div>
@@ -358,7 +495,7 @@ export function SecretsGuess() {
 
     <${Sheet} open=${sheet} onClose=${() => setSheet(false)} title="🔍 Detective standings">
       <${Detectives} rows=${sx.scores} meId=${meId} />
-      <p class="small muted" style=${{ marginTop: '14px' }}>A point for every right guess of who wrote a secret. The most points is the Top Detective.</p>
+      <p class="small muted" style=${{ marginTop: '14px' }}>+1 for every right guess. Most points wins.</p>
     </${Sheet}>
     <${GuideSheet} part="secrets-guess" open=${guide} onClose=${() => setGuide(false)} />
   </div>`;
@@ -384,8 +521,8 @@ export function SecretsVote() {
   };
   return html`<div>
     <p class="eyebrow">🎄 Santa's Secrets</p>
-    <h1 class="screen-title">Vote for the best secret ⭐</h1>
-    <p class="screen-sub">Which was the story of the night? Tap your favorite (not your own!). You can change your vote until everyone's in.</p>
+    <h1 class="screen-title">Best secret? ⭐</h1>
+    <p class="screen-sub">Tap your favorite (not your own)</p>
     <div class="stack section">
       ${sx.secrets.map(
         (x) => html`<button class="vote-secret ${fav === x.id ? 'on' : ''} ${x.mine ? 'mine' : ''}" key=${x.id} disabled=${x.mine} onClick=${() => vote(x.id)}>
@@ -425,44 +562,55 @@ export function secretsSnapshot(view) {
   };
 }
 
+// One crown: the winners (ties share it), their names and what they did.
+function Award({ title, className = '', people, nameOf, meta, children }) {
+  return html`<div class="card award ${className}">
+    <span class="award-title">${title}</span>
+    ${people?.length
+      ? html`<div class="qz-winners">${people.map((p) => html`<${Avatar} key=${p.id} p=${p} size=${people.length > 1 ? 76 : 96} crown />`)}</div>
+          <h2 class="award-name">${listNames(people.map(nameOf))}</h2>`
+      : null}
+    ${meta ? html`<p class="muted award-meta">${meta}</p>` : null}
+    ${children}
+  </div>`;
+}
+
 export function SecretsRecap({ data, live }) {
   const f = data.secrets;
   const top = f.detectives[0];
   const sleuths = top && top.points > 0 ? f.detectives.filter((d) => d.points === top.points) : [];
   const nameOf = (p) => (p.id === data.meId ? 'You' : p.name);
-  const faces = (list, size) => html`<div class="qz-winners">${list.map((p) => html`<${Avatar} key=${p.id} p=${p} size=${size} crown />`)}</div>`;
+  const poker = f.pokerFace || [];
+  const fooled = poker[0]?.fooled || 0;
   return html`<div>
     ${live ? html`<${Confetti} burst=${data.at} colors=${XMAS_COLORS} />` : null}
     <div class="final-hero">
       <div class="rays-wrap" aria-hidden="true"><div class="rays" /></div>
-      <p class="eyebrow">🎄 Santa's Secrets · And the winners are…</p>
+      <${XmasArt} small />
+      <p class="eyebrow">🎄 Santa's Secrets</p>
+      <h1 class="screen-title">And the winners are…</h1>
     </div>
 
     <div class="stack section awards">
-      <div class="card award">
-        <span class="award-title">🔍 Top Detective</span>
-        ${sleuths.length
-          ? html`${faces(sleuths, sleuths.length > 1 ? 76 : 96)}
-              <h2 class="award-name">${listNames(sleuths.map(nameOf))}</h2>
-              <p class="muted award-meta">${top.points} right ${top.points === 1 ? 'guess' : 'guesses'}${sleuths.length > 1 ? ' each' : ` out of ${top.tried}`}</p>`
-          : html`<p class="award-meta">Nobody cracked a single secret! 🥸</p>`}
-      </div>
+      <${Award} title="🔍 Top Detective" className="detective" people=${sleuths} nameOf=${nameOf}
+        meta=${sleuths.length
+          ? `${top.points} right ${top.points === 1 ? 'guess' : 'guesses'}${sleuths.length > 1 ? ' each' : ` out of ${top.tried}`}`
+          : 'Nobody cracked a single secret! 🥸'} />
       ${f.best.length
-        ? html`<div class="card award best">
-            <span class="award-title">⭐ Best Secret</span>
+        ? html`<${Award} title="⭐ Best Secret" className="best">
             ${f.best.map(
               (b) => html`<div class="award-secret" key=${b.id}>
                 <p class="secret-quote">“${b.text}”</p>
                 <p class="award-by"><${Avatar} p=${b.author} size=${34} crown /><strong>${nameOf(b.author)}</strong><span class="muted">· ${b.votes} ${b.votes === 1 ? 'vote' : 'votes'}</span></p>
               </div>`,
             )}
-          </div>`
+          </${Award}>`
         : null}
-      ${f.pokerFace.length
-        ? html`<div class="card award small-award">
-            <span class="award-title">🥸 Best Poker Face</span>
-            <p class="award-meta"><strong>${listNames(f.pokerFace.map((x) => nameOf(x.author)))}</strong> fooled ${f.pokerFace[0].fooled} ${f.pokerFace[0].fooled === 1 ? 'person' : 'people'}${f.pokerFace.length > 1 ? ' each' : ''}</p>
-          </div>`
+      ${poker.length
+        ? html`<${Award} title="🥸 Best Poker Face" className="poker" people=${poker.map((x) => x.author)} nameOf=${nameOf}
+            meta=${poker.length > 1
+              ? `Fooled ${fooled} ${fooled === 1 ? 'person' : 'people'} each`
+              : `Fooled ${fooled} of ${poker[0].guessed} ${poker[0].guessed === 1 ? 'person' : 'people'}`} />`
         : null}
     </div>
 

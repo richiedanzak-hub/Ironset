@@ -4,7 +4,9 @@
 // or fact about themselves that nobody knows. Then the secrets come out one
 // at a time, with no names, and everyone guesses who wrote each one. A point
 // for every right guess: whoever gets the most is the Top Detective. At the
-// end, everyone votes for their favorite secret: the Best Secret.
+// end, everyone votes for their favorite secret: the Best Secret. And,
+// unless the host turns it off, whoever fooled the most people is crowned
+// the Best Poker Face.
 //
 // Pure, like the other games: `now` for time and `rng` for randomness. Who
 // wrote what never leaves the server until that secret is revealed.
@@ -14,7 +16,7 @@
 //   guess  one secret at a time: everyone guesses who wrote it ('guess'), then
 //          the writer is revealed ('reveal')
 //   vote   everyone votes for their favorite secret (not their own)
-//   final  the Top Detective, the Best Secret and the Best Poker Face
+//   final  the Top Detective, the Best Secret and (optionally) the Best Poker Face
 
 import { GameError } from './game.js';
 
@@ -22,6 +24,7 @@ export const SECRETS_DEFAULTS = Object.freeze({
   kind: 'secret',    // shared screens read this
   guessSeconds: 0,   // time to guess each secret; 0 = until everyone has guessed
   favorite: true,    // vote for the best secret at the end
+  pokerFace: true,   // crown whoever fooled the most people, a third winner
 });
 
 export const GUESS_SECONDS = [0, 30, 60, 90];
@@ -34,6 +37,7 @@ export function cleanSecretsSettings(current, patch) {
   const p = patch && typeof patch === 'object' ? patch : {};
   if (GUESS_SECONDS.includes(Number(p.guessSeconds))) next.guessSeconds = Number(p.guessSeconds);
   if (typeof p.favorite === 'boolean') next.favorite = p.favorite;
+  if (typeof p.pokerFace === 'boolean') next.pokerFace = p.pokerFace;
   return next;
 }
 
@@ -290,7 +294,7 @@ function finalView(room) {
   return {
     detectives: detectives(room),
     best: room.settings.favorite ? most(recap, 'votes') : [],
-    pokerFace: most(recap, 'fooled'),
+    pokerFace: room.settings.pokerFace ? most(recap, 'fooled') : [],
     recap,
   };
 }

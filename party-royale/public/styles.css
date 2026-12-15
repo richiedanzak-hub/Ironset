@@ -1380,37 +1380,31 @@ details.fold[open] summary .chev { transform: rotate(90deg); }
 
 /* ---------------------------------------------------------------- how to play */
 
-.howto { display: flex; flex-direction: column; gap: 14px; }
-.howto-steps { gap: 14px; }
-.howto-steps .how-num { width: 46px; height: 46px; font-size: 22px; border-radius: 16px; }
-.howto-steps .how-step { align-items: flex-start; }
-.howto-steps .how-step strong { margin-top: 2px; }
-.howto-steps .how-step span { display: block; line-height: 1.35; }
-.howto-box { padding: 14px 16px; border-radius: 20px; background: rgba(255, 255, 255, 0.05); border: 1px solid var(--line); }
-.howto-box h3 { margin: 0 0 8px; font: 700 1.1rem var(--font-display); }
-.howto-box p { margin: 6px 0 0; font-weight: 700; color: var(--muted); line-height: 1.4; }
-.howto-box p:first-of-type { margin-top: 0; }
-.howto-pts { display: flex; align-items: center; gap: 12px; padding: 6px 0; }
-.howto-pts + .howto-pts { border-top: 1px solid var(--line); }
-.howto-pts b { flex: none; min-width: 48px; text-align: center; padding: 3px 8px; border-radius: 99px; font: 700 0.95rem var(--font-display); color: var(--gold); background: rgba(252, 211, 77, 0.12); border: 1px solid rgba(252, 211, 77, 0.35); }
-.howto-pts span { font-weight: 700; font-size: 0.9rem; }
-.howto-box.win { border-color: rgba(252, 211, 77, 0.45); background: rgba(252, 211, 77, 0.07); }
-.howto-box.win p { color: var(--text); }
+.howto { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.howto li { display: flex; align-items: center; gap: 12px; font: 600 1.1rem/1.25 var(--font-display); }
+.howto-ic { flex: none; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 14px; font-size: 21px; background: var(--surface-2); border: 1px solid var(--line-hi); }
 .howto-chip { margin-top: 10px; }
 
 /* ---------------------------------------------------------------- 🎄 Christmas (Santa's Secrets) */
 
+/* The home screen card: a string of lights along the top. */
 .mode-card.secrets {
+  position: relative;
   grid-column: 1 / -1;
   min-height: 0;
+  padding-top: 30px;
+  overflow: hidden;
   background:
-    radial-gradient(2px 2px at 18% 30%, #fff, transparent),
-    radial-gradient(2.5px 2.5px at 72% 22%, #fff, transparent),
-    radial-gradient(2px 2px at 88% 70%, #fffc, transparent),
-    radial-gradient(1.5px 1.5px at 40% 80%, #fffc, transparent),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='192' height='26'%3E%3Cpath d='M0 2Q24 16 48 2Q72 16 96 2Q120 16 144 2Q168 16 192 2' fill='none' stroke='%230d2b18' stroke-width='1.6'/%3E%3Ccircle cx='24' cy='16' r='9' fill='%23ffd84d' opacity='.3'/%3E%3Crect x='21.5' y='8' width='5' height='4' rx='1' fill='%231d3325'/%3E%3Cellipse cx='24' cy='16.5' rx='3.6' ry='5' fill='%23ffd84d'/%3E%3Ccircle cx='72' cy='16' r='9' fill='%233fd47a' opacity='.3'/%3E%3Crect x='69.5' y='8' width='5' height='4' rx='1' fill='%231d3325'/%3E%3Cellipse cx='72' cy='16.5' rx='3.6' ry='5' fill='%233fd47a'/%3E%3Ccircle cx='120' cy='16' r='9' fill='%234db8ff' opacity='.3'/%3E%3Crect x='117.5' y='8' width='5' height='4' rx='1' fill='%231d3325'/%3E%3Cellipse cx='120' cy='16.5' rx='3.6' ry='5' fill='%234db8ff'/%3E%3Ccircle cx='168' cy='16' r='9' fill='%23fff3c4' opacity='.3'/%3E%3Crect x='165.5' y='8' width='5' height='4' rx='1' fill='%231d3325'/%3E%3Cellipse cx='168' cy='16.5' rx='3.6' ry='5' fill='%23fff3c4'/%3E%3C/svg%3E") repeat-x -4px 0 / 192px 26px,
+    radial-gradient(2px 2px at 18% 55%, #fff, transparent),
+    radial-gradient(2.5px 2.5px at 72% 45%, #fff, transparent),
+    radial-gradient(2px 2px at 88% 75%, #fffc, transparent),
+    radial-gradient(1.5px 1.5px at 40% 85%, #fffc, transparent),
     linear-gradient(135deg, #d62f2f 0%, #a3171f 45%, #1f7a46 100%);
   box-shadow: 0 14px 30px -14px rgba(214, 47, 47, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.3);
 }
+.mode-card.secrets::after { content: '🎄'; position: absolute; right: 12px; bottom: -6px; font-size: 54px; opacity: 0.9; filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.35)); }
+.mode-card.secrets strong, .mode-card.secrets span { position: relative; z-index: 1; padding-right: 56px; }
 
 html.xmas {
   --bg: #071a10;
@@ -1431,17 +1425,23 @@ html.xmas {
   --gold: #ffd76a;
   --coral: #ff8a8a;
   --sky: #bfe9ff;
-  --grad-hot: linear-gradient(135deg, #ff6b6b 0%, #e02b2b 50%, #b3141c 100%);
+  --grad-hot: linear-gradient(180deg, #ff6b6b 0%, #e02b2b 55%, #b3141c 100%);
   --grad-card: linear-gradient(180deg, rgba(24, 86, 52, 0.62), rgba(9, 44, 26, 0.66));
 }
+/* A warm glow at the top, like a room lit by fairy lights. */
 html.xmas body {
   background:
-    radial-gradient(900px 520px at 50% -160px, rgba(214, 47, 47, 0.45) 0%, rgba(214, 47, 47, 0) 70%),
-    radial-gradient(600px 420px at 110% 55%, rgba(255, 215, 106, 0.12), transparent 70%),
-    radial-gradient(600px 420px at -10% 90%, rgba(54, 179, 126, 0.2), transparent 70%),
+    radial-gradient(900px 480px at 50% -180px, rgba(255, 190, 90, 0.34) 0%, rgba(255, 190, 90, 0) 70%),
+    radial-gradient(700px 440px at 112% 38%, rgba(214, 47, 47, 0.24), transparent 70%),
+    radial-gradient(640px 440px at -12% 88%, rgba(54, 179, 126, 0.26), transparent 70%),
     var(--bg);
   background-attachment: fixed;
 }
+/* Room at the top for the lights. And no stacking context of its own, so the
+   lights and the snow on the ground can sit between the page and its sheets. */
+html.xmas .app { padding-top: calc(env(safe-area-inset-top) + 40px); z-index: auto; }
+html.xmas .sky { z-index: -1; }
+
 /* Falling snow instead of the party sparkles, and baubles instead of diamonds. */
 html.xmas .sky::before,
 html.xmas .sky::after {
@@ -1465,15 +1465,134 @@ html.xmas .sky i:nth-child(2) { background: var(--gold); box-shadow: 0 0 14px va
 html.xmas .sky i:nth-child(3) { background: #36b37e; box-shadow: 0 0 14px #36b37e; }
 html.xmas .sky i:nth-child(4) { background: #e23d3d; box-shadow: 0 0 14px #e23d3d; }
 html.xmas .sky i:nth-child(5) { background: var(--gold); box-shadow: 0 0 14px var(--gold); }
+
+/* The scene: twinkling lights strung across the top, big snowflakes drifting
+   down behind everything, and snow on the ground. */
+.xmas-lights {
+  position: fixed;
+  top: env(safe-area-inset-top, 0px);
+  left: 0;
+  right: 0;
+  z-index: 20;
+  height: 32px;
+  overflow: hidden;
+  pointer-events: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='20'%3E%3Cpath d='M0 3Q24 19 48 3' fill='none' stroke='%232f6a43' stroke-width='2'/%3E%3C/svg%3E") repeat-x 0 0 / 48px 20px;
+}
+.xmas-bulb {
+  --b: #ff4d4d;
+  position: absolute;
+  top: 12px;
+  left: calc(var(--i) * 48px + 19px);
+  width: 10px;
+  height: 14px;
+  border-radius: 45% 45% 50% 50% / 40% 40% 60% 60%;
+  background: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.85) 0 12%, transparent 40%), var(--b);
+  box-shadow: 0 0 8px 1px var(--b), 0 0 20px 4px color-mix(in srgb, var(--b) 45%, transparent);
+  transform-origin: 50% -3px;
+  transform: rotate(8deg);
+  animation: twinkle 2.6s ease-in-out infinite;
+  animation-delay: calc(var(--i) * -0.43s);
+}
+.xmas-bulb::before { content: ''; position: absolute; top: -4px; left: 2px; width: 6px; height: 5px; border-radius: 2px; background: #2a3d2f; }
+.xmas-bulb:nth-child(even) { transform: rotate(-8deg); }
+.xmas-bulb:nth-child(5n + 2) { --b: #ffd84d; }
+.xmas-bulb:nth-child(5n + 3) { --b: #3fd47a; }
+.xmas-bulb:nth-child(5n + 4) { --b: #4db8ff; }
+.xmas-bulb:nth-child(5n) { --b: #ff8fd8; }
+.xmas-bulb:nth-child(3n) { animation-duration: 3.4s; }
+@keyframes twinkle { 50% { opacity: 0.4; box-shadow: 0 0 3px 0 var(--b); } }
+
+.xmas-snow { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+.xmas-flake {
+  position: absolute;
+  top: -40px;
+  left: var(--x);
+  width: var(--s);
+  height: var(--s);
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-12 -12 24 24'%3E%3Cg fill='none' stroke='%23fff' stroke-linecap='round' stroke-opacity='.3' stroke-width='3.6'%3E%3Cg transform='rotate%280%29'%3E%3Cpath d='M0 0V-10M0 -6L-3.2 -9.2M0 -6L3.2 -9.2M0 -2.8L-2 -4.8M0 -2.8L2 -4.8'/%3E%3C/g%3E%3Cg transform='rotate%2860%29'%3E%3Cpath d='M0 0V-10M0 -6L-3.2 -9.2M0 -6L3.2 -9.2M0 -2.8L-2 -4.8M0 -2.8L2 -4.8'/%3E%3C/g%3E%3Cg transform='rotate%28120%29'%3E%3Cpath d='M0 0V-10M0 -6L-3.2 -9.2M0 -6L3.2 -9.2M0 -2.8L-2 -4.8M0 -2.8L2 -4.8'/%3E%3C/g%3E%3Cg transform='rotate%28180%29'%3E%3Cpath d='M0 0V-10M0 -6L-3.2 -9.2M0 -6L3.2 -9.2M0 -2.8L-2 -4.8M0 -2.8L2 -4.8'/%3E%3C/g%3E%3Cg transform='rotate%28240%29'%3E%3Cpath d='M0 0V-10M0 -6L-3.2 -9.2M0 -6L3.2 -9.2M0 -2.8L-2 -4.8M0 -2.8L2 -4.8'/%3E%3C/g%3E%3Cg transform='rotate%28300%29'%3E%3Cpath d='M0 0V-10M0 -6L-3.2 -9.2M0 -6L3.2 -9.2M0 -2.8L-2 -4.8M0 -2.8L2 -4.8'/%3E%3C/g%3E%3C/g%3E%3Cg fill='none' stroke='%23fff' stroke-linecap='round' stroke-width='1.5'%3E%3Cg transform='rotate%280%29'%3E%3Cpath d='M0 0V-10M0 -6L-3.2 -9.2M0 -6L3.2 -9.2M0 -2.8L-2 -4.8M0 -2.8L2 -4.8'/%3E%3C/g%3E%3Cg transform='rotate%2860%29'%3E%3Cpath d='M0 0V-10M0 -6L-3.2 -9.2M0 -6L3.2 -9.2M0 -2.8L-2 -4.8M0 -2.8L2 -4.8'/%3E%3C/g%3E%3Cg transform='rotate%28120%29'%3E%3Cpath d='M0 0V-10M0 -6L-3.2 -9.2M0 -6L3.2 -9.2M0 -2.8L-2 -4.8M0 -2.8L2 -4.8'/%3E%3C/g%3E%3Cg transform='rotate%28180%29'%3E%3Cpath d='M0 0V-10M0 -6L-3.2 -9.2M0 -6L3.2 -9.2M0 -2.8L-2 -4.8M0 -2.8L2 -4.8'/%3E%3C/g%3E%3Cg transform='rotate%28240%29'%3E%3Cpath d='M0 0V-10M0 -6L-3.2 -9.2M0 -6L3.2 -9.2M0 -2.8L-2 -4.8M0 -2.8L2 -4.8'/%3E%3C/g%3E%3Cg transform='rotate%28300%29'%3E%3Cpath d='M0 0V-10M0 -6L-3.2 -9.2M0 -6L3.2 -9.2M0 -2.8L-2 -4.8M0 -2.8L2 -4.8'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E") center / contain no-repeat;
+  opacity: var(--o);
+  animation: flake var(--t) linear infinite;
+  animation-delay: var(--d);
+  will-change: transform;
+}
+@keyframes flake {
+  50% { transform: translate3d(var(--w), 55vh, 0) rotate(180deg); }
+  100% { transform: translate3d(0, calc(100vh + 80px), 0) rotate(360deg); }
+}
+.xmas-ground {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 35;
+  height: calc(env(safe-area-inset-bottom, 0px) + 12px);
+  pointer-events: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='16' preserveAspectRatio='none'%3E%3Cpath d='M0 6C14 1 26 1 38 5C50 9 62 2 78 2C94 2 104 9 120 6V16H0Z' fill='%23f4faff'/%3E%3C/svg%3E") repeat-x 0 0 / 120px 12px, linear-gradient(#f4faff, #f4faff) 0 11px / 100% 100% no-repeat;
+  filter: drop-shadow(0 -2px 6px rgba(255, 255, 255, 0.25));
+}
 @media (prefers-reduced-motion: reduce) {
   html.xmas .sky::before, html.xmas .sky::after { animation: none; }
+  .xmas-flake { display: none; }
 }
 
-html.xmas .dock { background: linear-gradient(to top, var(--bg) 55%, rgba(7, 26, 16, 0)); }
-html.xmas .btn-hot { box-shadow: 0 5px 0 #7a0d12, 0 14px 34px -10px rgba(226, 61, 61, 0.8); text-shadow: 0 1px 0 rgba(90, 0, 0, 0.35); }
+/* Snow on top of the cards. */
+html.xmas .card::after {
+  content: '';
+  position: absolute;
+  top: -6px;
+  left: 16px;
+  right: 16px;
+  height: 14px;
+  border-radius: 10px 10px 4px 4px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='14'%3E%3Cpath d='M0 0H64V5C58 5 57 12 52 12C47 12 47 6 42 6C37 6 36 10 31 10C26 10 26 5 20 5C14 5 13 13 8 13C3 13 3 5 0 5Z' fill='%23fbfdff'/%3E%3C/svg%3E") repeat-x 0 0 / 64px 14px;
+  filter: drop-shadow(0 2px 1.5px rgba(0, 0, 0, 0.28));
+  pointer-events: none;
+}
+html.xmas .sheet .card::after, html.xmas .xmas-letter::after, html.xmas .gift-card::after { content: none; }
+html.xmas .share-card { overflow: visible; }
+html.xmas .share-card::before { border-radius: inherit; }
+
+/* A Santa hat on everyone (not on a crown, and not on Santa himself). */
+html.xmas .avatar:not(.no-hat):not(.ghost):not(:has(.crown))::before,
+html.xmas .avatar:not(.no-hat):not(.ghost):not(:has(.crown))::after {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  top: -0.48em;
+  right: -0.14em;
+  width: 0.92em;
+  height: 0.8em;
+  transform: rotate(20deg);
+  pointer-events: none;
+}
+html.xmas .avatar:not(.no-hat):not(.ghost):not(:has(.crown))::before {
+  background: linear-gradient(200deg, #ff6b6b, #d11a22 55%, #9e1219);
+  clip-path: polygon(4% 90%, 96% 90%, 90% 10%);
+}
+html.xmas .avatar:not(.no-hat):not(.ghost):not(:has(.crown))::after {
+  background:
+    radial-gradient(circle 0.13em at 90% 11%, #fff 88%, transparent),
+    radial-gradient(ellipse 50% 17% at 50% 86%, #fff 94%, transparent);
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.35));
+}
+html.xmas .avatar { background: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0) 60%), color-mix(in srgb, var(--c) 42%, #0b2416); }
+
+/* Candy-cane trim on the big red buttons. */
+html.xmas .btn-hot {
+  border: 3px solid transparent;
+  background:
+    linear-gradient(180deg, #ff6b6b, #e02b2b 55%, #b3141c) padding-box,
+    repeating-linear-gradient(-45deg, #fff 0 6px, #e23d3d 6px 12px) border-box;
+  box-shadow: 0 5px 0 #7a0d12, 0 14px 34px -10px rgba(226, 61, 61, 0.8);
+  text-shadow: 0 1px 0 rgba(90, 0, 0, 0.35);
+}
 html.xmas .btn-hot:active:not([disabled]) { box-shadow: 0 2px 0 #7a0d12, 0 8px 20px -10px rgba(226, 61, 61, 0.8); }
+html.xmas .btn-gold { box-shadow: 0 5px 0 #a35f00, 0 14px 34px -12px rgba(255, 215, 106, 0.85), inset 0 2px 0 rgba(255, 255, 255, 0.45); }
+
+html.xmas .dock { background: linear-gradient(to top, var(--bg) 55%, rgba(7, 26, 16, 0)); }
 html.xmas .card-glow { border-color: rgba(255, 215, 106, 0.5); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 0 0 1px rgba(226, 61, 61, 0.25), 0 20px 60px -24px rgba(226, 61, 61, 0.6); }
-html.xmas .pill-hot { background: rgba(226, 61, 61, 0.18); border-color: rgba(255, 120, 120, 0.55); color: #ffd6d6; }
+html.xmas .pill-hot { background: rgba(226, 61, 61, 0.2); border-color: rgba(255, 120, 120, 0.6); color: #ffd6d6; }
 html.xmas .input::placeholder { color: #8fae93; }
 html.xmas .input:focus { box-shadow: 0 0 0 4px rgba(226, 61, 61, 0.22); }
 html.xmas .seg { background: rgba(2, 14, 8, 0.5); }
@@ -1481,7 +1600,7 @@ html.xmas .seg button.on { box-shadow: 0 6px 16px -8px rgba(226, 61, 61, 0.9); }
 html.xmas .avatar.off { box-shadow: 0 0 0 2px #4c6b52; }
 html.xmas .big-code b { background: rgba(2, 14, 8, 0.55); box-shadow: inset 0 -4px 0 rgba(226, 61, 61, 0.55); }
 html.xmas .code-chip small, html.xmas .section-head .tag { color: var(--muted); }
-html.xmas .sheet { background: linear-gradient(180deg, #164a2c, #0a2616 40%); box-shadow: 0 -30px 80px -20px rgba(226, 61, 61, 0.35); }
+html.xmas .sheet { background: linear-gradient(180deg, #164a2c, #0a2616 40%); box-shadow: 0 -30px 80px -20px rgba(226, 61, 61, 0.35); border-top: 3px solid #e23d3d; }
 html.xmas .sheet-backdrop { background: rgba(2, 10, 6, 0.72); }
 html.xmas .toast { background: #14422a; }
 html.xmas .toast.error { background: #5a1414; }
@@ -1493,14 +1612,43 @@ html.xmas .podium-spot.first .podium-block { background: linear-gradient(180deg,
 html.xmas .banner-big { text-shadow: 0 0 24px rgba(226, 61, 61, 0.7); }
 html.xmas .duel-title .hl, html.xmas .screen-title .hl { color: var(--gold); }
 html.xmas .eyebrow { color: var(--gold); }
+html.xmas .screen-title { text-shadow: 0 2px 0 rgba(122, 13, 18, 0.6); }
+html.xmas .chip.soft { border-color: rgba(255, 215, 106, 0.45); }
+html.xmas .howto-ic { background: rgba(226, 61, 61, 0.18); border-color: rgba(255, 150, 150, 0.45); }
+html.xmas .howto li:nth-child(even) .howto-ic { background: rgba(47, 174, 102, 0.22); border-color: rgba(120, 230, 160, 0.4); }
+
+/* The lobby: a tree with presents and the Santa's Secrets logo. */
+.xmas-hero { display: flex; flex-direction: column; align-items: center; text-align: center; }
+.xmas-hero .screen-sub { margin-top: 8px; }
+.xmas-art { position: relative; display: flex; align-items: flex-end; justify-content: center; height: 100px; filter: drop-shadow(0 10px 16px rgba(0, 0, 0, 0.45)); }
+.xmas-art::before { content: ''; position: absolute; left: 50%; top: -18px; width: 110px; height: 110px; margin-left: -55px; border-radius: 50%; background: radial-gradient(circle, rgba(255, 215, 106, 0.5), transparent 62%); animation: starGlow 2.6s ease-in-out infinite; }
+.xa-tree { position: relative; font-size: 88px; line-height: 1; transform-origin: 50% 100%; animation: treeSway 5s ease-in-out infinite; }
+.xa-gift { position: relative; z-index: 1; font-size: 38px; line-height: 1; margin-right: -12px; transform: rotate(-8deg); }
+.xa-gift.g2 { font-size: 30px; margin: 0 0 0 -12px; transform: rotate(10deg); filter: hue-rotate(110deg); }
+.xmas-art.small { height: 70px; margin-bottom: 6px; }
+.xmas-art.small .xa-tree { font-size: 60px; }
+.xmas-art.small .xa-gift { font-size: 28px; }
+.xmas-art.small .xa-gift.g2 { font-size: 22px; }
+@keyframes treeSway { 50% { transform: rotate(-2.5deg); } }
+@keyframes starGlow { 50% { opacity: 0.55; transform: scale(0.9); } }
+.xmas-logo { margin-top: 10px; font: 700 2.7rem/1 var(--font-display); color: #fff; letter-spacing: 0.01em; text-shadow: 0 3px 0 #b3141c, 0 6px 0 rgba(0, 0, 0, 0.25), 0 0 30px rgba(255, 215, 106, 0.35); }
+.xmas-logo span { color: var(--gold); text-shadow: 0 3px 0 #9a5d00, 0 6px 0 rgba(0, 0, 0, 0.25), 0 0 30px rgba(255, 215, 106, 0.45); }
+.xmas-sleeps { margin-top: 12px; }
+.xmas-steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.xmas-steps > div { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 14px 6px 12px; border-radius: 20px; text-align: center; background: rgba(226, 61, 61, 0.16); border: 1.5px solid rgba(255, 140, 140, 0.4); }
+.xmas-steps > div:nth-child(2) { background: rgba(47, 174, 102, 0.2); border-color: rgba(120, 230, 160, 0.4); }
+.xmas-steps > div:nth-child(3) { background: rgba(255, 215, 106, 0.13); border-color: rgba(255, 215, 106, 0.5); }
+.xmas-steps span { font-size: 30px; line-height: 1.15; }
+.xmas-steps strong { font: 700 1.1rem var(--font-display); }
+.xmas-steps small { font-weight: 800; font-size: 0.78rem; color: var(--muted); }
 
 /* The secrets themselves: cream gift tags and letters to Santa. */
 .secret-quote { font: 600 1.25rem/1.35 var(--font-display); overflow-wrap: anywhere; }
 .secret-tag {
   position: relative;
-  margin: 6px 6px 0;
-  padding: 26px 22px 24px;
-  border-radius: 22px 22px 22px 22px;
+  margin: 14px 6px 0;
+  padding: 28px 22px 24px;
+  border-radius: 22px;
   background: linear-gradient(180deg, #fffaf0, #f6e9cf);
   color: #3a1d14;
   text-align: center;
@@ -1508,34 +1656,61 @@ html.xmas .eyebrow { color: var(--gold); }
   transform: rotate(-1deg);
   animation: unwrap 0.6s cubic-bezier(0.34, 1.56, 0.64, 1) both;
 }
+.secret-tag:not(.small)::before { content: '🎀'; position: absolute; top: -26px; left: -14px; font-size: 44px; line-height: 1; transform: rotate(-18deg); filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.4)); }
 .secret-tag .secret-quote { font-size: 1.45rem; }
 .secret-tag.small { padding: 16px 18px; margin-top: 16px; transform: rotate(0.6deg); animation: none; }
 .secret-tag.small .secret-quote { font-size: 1.05rem; }
-.tag-hole { position: absolute; top: 10px; left: 50%; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: var(--bg); box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.5); }
+.tag-hole { position: absolute; top: 10px; left: 50%; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: var(--bg); box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.5), 0 0 0 3px #e6d3ad; }
 @keyframes unwrap { from { transform: rotate(-8deg) scale(0.6); opacity: 0; } }
 
+/* A letter to Santa: lined paper with a stamp. */
 .xmas-letter { background: linear-gradient(180deg, #fffaf0, #f3e4c6); color: #3a1d14; border: 0; box-shadow: 0 0 0 3px rgba(255, 215, 106, 0.7), 0 24px 50px -20px rgba(0, 0, 0, 0.8); }
-.xmas-letter .letter-head { display: block; margin-bottom: 10px; font: 700 1.05rem var(--font-display); color: #a3171f; }
+.xmas-letter .letter-head { display: block; margin: 2px 62px 12px 0; font: 700 1.15rem var(--font-display); color: #a3171f; }
+.letter-stamp { position: absolute; top: -16px; right: 14px; display: grid; place-items: center; width: 46px; height: 54px; font-size: 28px; background: #fff; border: 3px dotted #e23d3d; outline: 2px solid #fff; border-radius: 4px; transform: rotate(7deg); box-shadow: 0 4px 10px -4px rgba(0, 0, 0, 0.45); }
 .xmas-letter .muted { color: #7a5a48; }
 .xmas-letter .btn-quiet { color: #7a5a48; }
-.secret-input { width: 100%; min-height: 130px; resize: vertical; background: #fffdf7; color: #2a140c; border: 1.5px solid #e2cfa6; font: 600 1.08rem/1.4 var(--font-body); }
+.secret-input {
+  width: 100%;
+  min-height: 150px;
+  resize: vertical;
+  padding: 10px 14px;
+  border: 1.5px solid #e2cfa6;
+  color: #2a140c;
+  font: 600 1.08rem/28px var(--font-body);
+  background: #fffdf7 repeating-linear-gradient(to bottom, transparent 0 27px, #ecdcbc 27px 28px) local;
+  background-position: 0 10px;
+}
 .secret-input::placeholder { color: #b09a80 !important; }
 .secret-input:focus { border-color: #e23d3d; box-shadow: 0 0 0 4px rgba(226, 61, 61, 0.15); }
 
+/* Ideas: topics to browse, a page of sentence starters, or a surprise. */
+.idea-topics { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 0 -16px; padding: 2px 16px 6px; }
+.idea-topics::-webkit-scrollbar { display: none; }
+.idea-sparks { display: grid; gap: 8px; margin-top: 10px; animation: fade 0.25s ease; }
+.idea-spark { display: flex; align-items: center; gap: 10px; width: 100%; padding: 12px 14px; border-radius: 16px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.06); color: var(--text); font: 700 0.95rem/1.3 var(--font-body); text-align: left; cursor: pointer; transition: transform 0.12s, background 0.2s; }
+.idea-spark span { flex: 1; min-width: 0; }
+.idea-spark b { flex: none; opacity: 0.85; }
+.idea-spark:active { transform: scale(0.98); background: rgba(255, 255, 255, 0.12); }
+.chip.surprise { flex: none; }
+
+/* A wrapped present: red paper with polka dots, a gold ribbon and a bow. */
 .gift-card {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
+  margin-top: 40px;
   text-align: center;
-  background:
-    linear-gradient(90deg, transparent 47%, rgba(255, 215, 106, 0.9) 47% 53%, transparent 53%) top / 100% 36px no-repeat,
-    linear-gradient(180deg, #d62f2f, #9e1820);
   border: 0;
-  padding-top: 20px;
+  padding-top: 34px;
+  background:
+    linear-gradient(90deg, transparent calc(50% - 13px), #ffd76a calc(50% - 13px) calc(50% + 13px), transparent calc(50% + 13px)) top / 100% 34px no-repeat,
+    radial-gradient(circle, rgba(255, 255, 255, 0.16) 2.5px, transparent 3px) 0 0 / 20px 20px,
+    linear-gradient(180deg, #d62f2f, #9e1820);
+  box-shadow: 0 0 0 3px rgba(255, 215, 106, 0.5), 0 24px 50px -20px rgba(0, 0, 0, 0.8);
 }
-.gift-card .gift-bow { font-size: 3rem; line-height: 1; filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.4)); animation: popIn 0.5s cubic-bezier(0.34, 1.56, 0.64, 1); }
-.gift-card strong { font: 700 1.35rem var(--font-display); }
+.gift-card .gift-bow { margin-top: -66px; font-size: 3.4rem; line-height: 1; filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.4)); animation: popIn 0.5s cubic-bezier(0.34, 1.56, 0.64, 1); }
+.gift-card strong { margin-top: 8px; font: 700 1.35rem var(--font-display); }
 .gift-card .secret-quote { margin: 6px 0 2px; padding: 14px 16px; border-radius: 16px; background: #fffaf0; color: #3a1d14; font-size: 1.05rem; }
 .gift-card .muted { color: #ffe1e1; }
 
@@ -1551,7 +1726,7 @@ html.xmas .eyebrow { color: var(--gold); }
   align-items: center;
   gap: 6px;
   min-width: 0;
-  padding: 12px 6px 10px;
+  padding: 16px 6px 10px;
   border-radius: 20px;
   border: 1.5px solid var(--line);
   background: rgba(255, 255, 255, 0.06);
@@ -1563,12 +1738,26 @@ html.xmas .eyebrow { color: var(--gold); }
 .suspect:active { transform: scale(0.95); }
 .suspect.on { background: rgba(226, 61, 61, 0.28); border-color: var(--gold); box-shadow: 0 0 0 3px rgba(255, 215, 106, 0.3); }
 .suspect-name { font-weight: 800; font-size: 0.88rem; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.suspect-check { position: absolute; top: 6px; right: 8px; color: var(--gold); font-size: 1.1rem; }
+.suspect-check { position: absolute; top: 6px; left: 8px; color: var(--gold); font-size: 1.1rem; }
 
-.reveal-who { display: flex; flex-direction: column; align-items: center; gap: 8px; margin: 10px 0 4px; text-align: center; animation: popIn 0.5s cubic-bezier(0.34, 1.56, 0.64, 1); }
-.reveal-who .avatar { box-shadow: 0 0 0 4px var(--gold), 0 0 40px -4px var(--gold); }
-.reveal-name { font: 700 2.4rem var(--font-display); text-shadow: 0 0 26px rgba(255, 215, 106, 0.55); }
-.reveal-story { font-weight: 800; color: var(--gold); }
+/* The reveal: the present shakes, pops open, and there they are. */
+.reveal-who { display: flex; flex-direction: column; align-items: center; gap: 8px; margin: 10px 0 4px; text-align: center; }
+.unwrap { position: relative; display: grid; place-items: center; margin-top: 10px; }
+.unwrap .avatar { box-shadow: 0 0 0 4px var(--gold), 0 0 40px -4px var(--gold); animation: popIn 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) 0.8s backwards; }
+.unwrap-gift { position: absolute; z-index: 3; font-size: 92px; line-height: 1; pointer-events: none; animation: giftOpen 1.05s ease-in forwards; }
+@keyframes giftOpen {
+  0% { transform: scale(0.7); }
+  12% { transform: scale(1) rotate(-12deg); }
+  26% { transform: rotate(12deg); }
+  40% { transform: rotate(-10deg); }
+  54% { transform: rotate(8deg) scale(1.05); }
+  68% { transform: rotate(0) scale(1.1); opacity: 1; }
+  100% { transform: scale(2.2); opacity: 0; }
+}
+.reveal-name { font: 700 2.4rem var(--font-display); text-shadow: 0 0 26px rgba(255, 215, 106, 0.55); animation: fadeUp 0.4s ease 0.9s backwards; }
+.reveal-story { font-weight: 800; color: var(--gold); animation: fadeUp 0.4s ease 1.05s backwards; }
+.reveal-who .banner-sub { margin-top: 0; }
+@keyframes fadeUp { from { transform: translateY(10px); opacity: 0; } }
 
 .vote-secret {
   position: relative;
@@ -1594,16 +1783,41 @@ html.xmas .eyebrow { color: var(--gold); }
 .vote-by { display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: 0.85rem; color: #7a5a48; }
 .vote-star { position: absolute; top: 10px; right: 12px; font-size: 1.4rem; }
 
-.awards .award { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; padding: 20px 18px; }
-.award-title { font: 900 0.85rem var(--font-body); letter-spacing: 0.12em; text-transform: uppercase; color: var(--gold); }
-.awards .qz-winners { margin-top: 18px; }
+/* The winners: each crown under a red ribbon banner. */
+.awards { gap: 22px; }
+.awards .award { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; padding: 22px 18px 20px; }
+.award-title {
+  position: relative;
+  display: inline-block;
+  padding: 7px 18px;
+  border-radius: 4px;
+  font: 900 0.85rem var(--font-body);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #fff;
+  background: linear-gradient(180deg, #ff5a5a, #c8141c);
+  box-shadow: 0 6px 14px -6px rgba(0, 0, 0, 0.6);
+  text-shadow: 0 1px 0 rgba(90, 0, 0, 0.45);
+}
+.award-title::before, .award-title::after { content: ''; position: absolute; top: 7px; z-index: -1; border: 13px solid #9e1219; }
+.award-title::before { left: -18px; border-left-color: transparent; }
+.award-title::after { right: -18px; border-right-color: transparent; }
+.award.best .award-title { background: linear-gradient(180deg, #ffe58a, #f0b429); color: #4a2a00; text-shadow: none; }
+.award.best .award-title::before, .award.best .award-title::after { border-color: #b87d0a; }
+.award.best .award-title::before { border-left-color: transparent; }
+.award.best .award-title::after { border-right-color: transparent; }
+.award.poker .award-title { background: linear-gradient(180deg, #4ccb85, #1f7a46); }
+.award.poker .award-title::before, .award.poker .award-title::after { border-color: #145233; }
+.award.poker .award-title::before { border-left-color: transparent; }
+.award.poker .award-title::after { border-right-color: transparent; }
+.awards .qz-winners { margin-top: 22px; }
 .award-name { font: 700 1.8rem var(--font-display); margin-top: 6px; }
 .award-meta { font-weight: 800; color: var(--muted); }
 .award.best { border-color: rgba(255, 215, 106, 0.6); box-shadow: 0 0 0 1px rgba(255, 215, 106, 0.3), 0 24px 50px -24px rgba(255, 215, 106, 0.5); }
-.award-secret { width: 100%; margin-top: 10px; }
+.award.poker { border-color: rgba(120, 230, 160, 0.45); }
+.award-secret { width: 100%; margin-top: 12px; }
 .award-secret .secret-quote { padding: 16px; border-radius: 16px; background: linear-gradient(180deg, #fffaf0, #f3e4c6); color: #3a1d14; font-size: 1.1rem; }
-.award-by { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 12px; font-weight: 800; }
-.small-award { padding: 14px 18px; }
+.award-by { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 14px; font-weight: 800; }
 
 .recap-secret { padding: 14px 16px; }
 .recap-secret .secret-quote { font-size: 1rem; }

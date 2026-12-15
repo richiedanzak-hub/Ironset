@@ -28,7 +28,7 @@ Most points has the best taste 🏆. The **🗂️ The bracket** and **🏅 Stan
 
 Everyone plays on their own phone. The host sends a link (or shows a QR code), and people join by typing their name. There are no accounts or app downloads.
 
-**How to play, built in.** Each part of a game opens with a short guide on every phone: the steps, tonight's theme, how scoring works and how to win, written for the house rules the host picked. Battles show one while everyone fills the hat and another when the battle starts; Who sings it? shows one just before the first song, which starts once every guest taps "I'm ready" (or when the host starts it). Any guide can be opened again from ❓ How to play.
+**How to play, built in.** Each part of a game opens with a short guide on every phone: a few one-line steps (a 10-second read) covering what to do, tonight's theme, how scoring works and how to win, written for the house rules the host picked. Battles show one while everyone fills the hat and another when the battle starts; Who sings it? shows one just before the first song, which starts once every guest taps "I'm ready" (or when the host starts it); Santa's Secrets shows one for writing and one for guessing. Any guide can be opened again from ❓ How to play.
 
 ## 🎤 Who sings it?
 
@@ -53,21 +53,22 @@ The songs: well-known ones that fit the theme, one per artist, each checked to m
 
 ## 🎄 Santa's Secrets
 
-The Christmas party game, with the whole app dressed for Christmas while it's on (falling snow, candy-cane red, evergreen and gold).
+The Christmas party game, with the whole app dressed for Christmas while it's on: twinkling lights strung across the top, snowflakes falling and snow on the ground, snow on every card, Santa hats on everyone's avatar, candy-cane buttons, a tree with presents in the lobby (and how many sleeps till Christmas), secrets on gift tags, a letter to Santa to write yours on, and red, evergreen and gold all over.
 
-1. **Write a secret.** Everyone writes one unique, silly, funny or just out-there story or fact about themselves that nobody knows. Stuck? Tap an idea ("The weirdest job I ever had was…"). It's private: nobody sees anyone else's, and you can change yours until the guessing starts.
+1. **Write a secret.** Everyone writes one unique, silly, funny or just out-there story or fact about themselves that nobody knows. Stuck? Browse 70 ideas in 10 topics (🎄 Christmas, 👶 Growing up, 😳 Embarrassing, 🌍 Adventures, 🤹 Talents & quirks, 🍪 Food, 💼 Jobs & school, ⭐ Fame & luck, 🐾 Animals, 🙊 Confessions) and tap one to start your letter ("The weirdest job I ever had was…"), or tap 🎲 Surprise me. It's private: nobody sees anyone else's, and you can change yours until the guessing starts.
 2. **Guess who wrote it.** When everyone's in, the host starts the guessing. The secrets come out one at a time, in a random order, with no names. Read it out loud, then everyone taps who they think wrote it (and can change their mind until the reveal). The writer picks someone too, so nobody can tell whose it is from who's still guessing; their own pick doesn't count.
-3. **The reveal.** "It was… Mom!", what everyone guessed, and the writer tells the story.
+3. **The reveal.** A present shakes and pops open: "It was… Mom!", what everyone guessed, and the writer tells the story.
 4. **Vote for the best secret.** After the last one, everyone votes for their favorite (not their own).
 
-Two champions:
+Up to three champions, each crowned under a ribbon:
 
 | | |
 | --- | --- |
 | 🔍 **Top Detective** | The most right guesses (a point each) |
 | ⭐ **Best Secret** | The most votes |
+| 🥸 **Best Poker Face** | Fooled the most people with their secret |
 
-There's also a 🥸 **Best Poker Face** award for whoever fooled the most people, and a recap of every secret with who wrote it, how many guessed it and its votes. It takes at least 3 secrets to play. House rules: an optional timer for each guess (30, 60 or 90 seconds) and the best-secret vote on or off. Who wrote what stays on the server until each reveal, so no phone can peek.
+Then the detective standings and a recap of every secret with who wrote it, how many guessed it and its votes. It takes at least 3 secrets to play. House rules: an optional timer for each guess (30, 60 or 90 seconds), the Best Secret vote on or off, and the Best Poker Face on or off. Who wrote what stays on the server until each reveal, so no phone can peek.
 
 ## What's in a battle
 

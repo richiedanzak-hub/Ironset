@@ -134,7 +134,7 @@ export function QuizLobby() {
   return html`<div>
     <p class="eyebrow">🎤 Who sings it?</p>
     <h1 class="screen-title">Get the crew in here</h1>
-    <p class="screen-sub">A song plays and everyone picks the answer on their own phone. The faster you're right, the more you score.</p>
+    <p class="screen-sub">A song plays: name it fast to score more.</p>
     ${view.settings.theme ? html`<div class="section"><${ThemeBanner} theme=${view.settings.theme} /></div>` : null}
 
     <div class="card card-glow share-card section"><${ShareBody} code=${code} /></div>
@@ -302,7 +302,7 @@ function Bet({ q, meId, act }) {
   };
   return html`<div class="qz-bet">
     <h1 class="duel-title">💰 Double <span class="hl">or nothing</span></h1>
-    <p class="screen-sub center">One last song. Bet some or all of your points: get it right and win that much, get it wrong and lose it.</p>
+    <p class="screen-sub center">Bet some or all of your points. Right: win that much. Wrong: lose it.</p>
     <div class="card qz-hint">
       <span class="eyebrow">The last song</span>
       <strong>${hint || 'Could be anything 🎲'}</strong>
@@ -353,7 +353,7 @@ export function QuizIntro() {
   return html`<div class="quiz">
     <p class="eyebrow">🎤 Who sings it? · ${q.total} songs${q.finale ? ' + a finale' : ''}</p>
     <h1 class="screen-title">How to play</h1>
-    <p class="screen-sub">Have a quick read: the first song starts when everyone's ready.</p>
+    <p class="screen-sub">The first song starts when everyone's ready.</p>
     <div class="section"><${Guide} part="quiz" /></div>
     <div class="voters">
       <p class="small muted" style=${{ fontWeight: 800 }}>${guests.length ? `${readyCount} of ${guests.length} ready` : 'Just you so far'}</p>

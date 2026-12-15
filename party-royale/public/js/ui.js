@@ -13,10 +13,35 @@ export const randomAvatar = () => AVATARS[Math.floor(Math.random() * AVATARS.len
 // Before the first paint (no flash of the usual colors), and counted, so a
 // screen handing over to another festive one doesn't switch it off.
 let xmasHolds = 0;
+let xmasScene = null;
+// Twinkling lights strung across the top, snowflakes drifting down behind
+// everything, and snow on the ground.
+function christmasScene() {
+  const el = document.createElement('div');
+  el.className = 'xmas-scene';
+  el.setAttribute('aria-hidden', 'true');
+  const bulbs = Array.from({ length: 44 }, (_, i) => `<i class="xmas-bulb" style="--i:${i}"></i>`).join('');
+  const flakes = Array.from({ length: 18 }, () => {
+    const r = Math.random;
+    const t = 9 + r() * 11;
+    const vars = { x: `${(r() * 100).toFixed(1)}%`, s: `${Math.round(12 + r() * 18)}px`, o: (0.35 + r() * 0.5).toFixed(2), t: `${t.toFixed(1)}s`, d: `${(-r() * t).toFixed(1)}s`, w: `${Math.round((r() - 0.5) * 90)}px` };
+    const style = Object.entries(vars).map(([k, v]) => `--${k}:${v}`).join(';');
+    return `<i class="xmas-flake" style="${style}"></i>`;
+  }).join('');
+  el.innerHTML = `<div class="xmas-snow">${flakes}</div><div class="xmas-lights">${bulbs}</div><div class="xmas-ground"></div>`;
+  return el;
+}
 function dressForChristmas(on) {
   document.documentElement.classList.toggle('xmas', on);
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', on ? '#071a10' : '#0f0726');
+  if (on && !xmasScene) document.body.append((xmasScene = christmasScene()));
+  if (!on && xmasScene) {
+    xmasScene.remove();
+    xmasScene = null;
+  }
 }
+// Santa (and friends) already have hats.
+const HATTED = new Set(['🎅', '🤶', '🧝', '⛄', '🎄', '🤠', '🧙', '👑', '🥷']);
 export function useXmas(on) {
   useLayoutEffect(() => {
     if (!on) return;
@@ -357,7 +382,7 @@ export function PlayButton({ item, big, label }) {
 export function Avatar({ p, size = 40, off, badge, crown, className = '' }) {
   if (!p) return null;
   return html`<span
-    class="avatar ${off ? 'off' : ''} ${className}"
+    class="avatar ${off ? 'off' : ''} ${HATTED.has(p.avatar) ? 'no-hat' : ''} ${className}"
     style=${{ '--c': p.color || '#a855f7', width: `${size}px`, height: `${size}px`, fontSize: `${Math.round(size * 0.55)}px` }}
     title=${p.name}
     aria-label=${p.name}
