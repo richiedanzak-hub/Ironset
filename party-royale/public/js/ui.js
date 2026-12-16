@@ -344,7 +344,10 @@ export function unlockAudio() {
   player.src = SILENT;
   player.play().catch(() => (unlocked = false));
 }
-if (typeof document !== 'undefined') document.addEventListener('pointerdown', unlockAudio, true);
+// (iPhones count the end of a tap, not the start, so listen for both.)
+if (typeof document !== 'undefined') {
+  for (const type of ['pointerdown', 'touchend', 'click']) document.addEventListener(type, unlockAudio, true);
+}
 
 export function usePreview() {
   const [state, setState] = useState(playing);

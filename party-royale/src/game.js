@@ -584,7 +584,7 @@ function nextMatchup(room, now, rng) {
 // Automatic transitions: everyone done adding, everyone voted, timers.
 function settle(room, now, rng) {
   if (room.game === 'quiz') return settleQuiz(room, now, rng);
-  if (room.game === 'secrets') return settleSecrets(room, now);
+  if (room.game === 'secrets') return settleSecrets(room, now, rng);
   let changed = false;
   if (room.phase === 'submit') {
     const count = entryCount(room);
@@ -977,6 +977,8 @@ export function viewFor(room, pid, now) {
 
   if (room.game === 'secrets') {
     view.secrets = secretsView(room, pid);
+    // The lobby song: when it started, so every phone plays it at the same spot.
+    if (room.phase === 'lobby') view.songAt = room.songAt ?? room.createdAt;
     if (room.phase === 'final') view.final = { at: room.final.at };
     return view;
   }

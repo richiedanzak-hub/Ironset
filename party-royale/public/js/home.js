@@ -161,7 +161,7 @@ export function JoinScreen({ code, go, onJoined }) {
       <div class="big-code" aria-label="Party code ${code}">${[...code].map((c) => html`<b>${c}</b>`)}</div>
       <p class="small muted" style=${{ marginTop: '10px' }}>
         ${info.players} ${info.players === 1 ? 'person' : 'people'} here ·
-        ${{ lobby: ' getting ready', submit: ' filling the hat', battle: ' battling now', quiz: ' playing now', write: ' writing secrets', guess: ' guessing now', vote: ' voting for the best secret', reveal: ' revealing the secrets' }[info.phase] || (info.game === 'battle' ? ' crowned a champ' : ' just finished')}
+        ${{ lobby: ' getting ready', submit: ' filling the hat', battle: ' battling now', quiz: ' playing now', write: ' writing secrets', guess: ' guessing now', vote: ' voting for the best secret', reveal: ' revealing the secrets', tiebreak: ' racing reindeer for a crown' }[info.phase] || (info.game === 'battle' ? ' crowned a champ' : ' just finished')}
       </p>
       ${info.theme ? html`<p style=${{ marginTop: '12px' }}><span class="pill pill-gold">${themeEmoji(info.theme)} Theme: ${themeTitle(info.theme)}</span></p>` : null}
     </div>

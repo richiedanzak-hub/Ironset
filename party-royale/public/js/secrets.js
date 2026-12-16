@@ -3,12 +3,14 @@
 // for the Top Detective, the Best Secret (by vote) and the Best Poker Face
 // (fooled the most people).
 import { html, useState, useEffect, useMemo, useRef } from './lib.js';
-import { Avatar, Confetti, Countdown, Seg, Sheet, XMAS_COLORS, places, useGame } from './ui.js';
+import { Avatar, Confetti, Countdown, Seg, Sheet, XMAS_COLORS, places, useGame, useNow } from './ui.js';
+import { sendAction } from './api.js';
 import { ShareBody, WhosHere } from './lobby.js';
 import { Podium } from './final.js';
 import { saveParty } from './past.js';
 import { GuideSheet, useGuide } from './howto.js';
 import { sfx } from './sfx.js';
+import { LobbySong } from './song.js';
 
 const listNames = (names) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} & ${names.at(-1)}` : names[0] || '');
 
@@ -147,6 +149,7 @@ export function secretsSummary(s) {
     '✍️ One secret each',
     s.guessSeconds ? `⏱ ${s.guessSeconds}s a secret` : '⏱ No timer',
     ...crownsFor(s),
+    s.ties === 'share' ? '🤝 Ties share the crown' : '🦌 Ties: reindeer race',
   ];
 }
 
@@ -180,11 +183,17 @@ export function SecretsRules() {
         options=${[['on', '🥸 On'], ['off', 'Off']]}
         onChange=${(v) => set({ pokerFace: v === 'on' })} />
     </div>
+    <div class="rule rule-col">
+      <div class="rule-text"><strong>🦌 Ties</strong><span>${s.ties === 'share' ? 'Tied for a crown? They share it' : 'Tied for a crown? Race your reindeer for it'}</span></div>
+      <${Seg} label="Ties" value=${s.ties}
+        options=${[['race', '🦌 Reindeer race'], ['share', '🤝 Share it']]}
+        onChange=${(v) => set({ ties: v })} />
+    </div>
   </div>`;
 }
 
 export function SecretsLobby() {
-  const { view, act, code } = useGame();
+  const { view, act, code, offset } = useGame();
   const host = view.players.find((p) => p.host);
   const sleeps = sleepsTillChristmas();
   const crowns = crownsFor(view.settings).length;
@@ -199,6 +208,8 @@ export function SecretsLobby() {
       <p class="screen-sub">Write a secret. Guess who wrote each one.</p>
       ${sleeps ? html`<span class="pill pill-gold xmas-sleeps">${sleeps}</span>` : null}
     </div>
+
+    ${view.songAt != null ? html`<${LobbySong} at=${view.songAt} offset=${offset} />` : null}
 
     <div class="card card-glow share-card section"><${ShareBody} code=${code} /></div>
     <${WhosHere} />
@@ -623,6 +634,171 @@ export function SecretsReveal() {
   </div>`;
 }
 
+// ------------------------------------------------------------ ties
+
+const CROWN = {
+  detective: { title: '🔍 Top Detective', tied: (n) => `${n} right ${n === 1 ? 'guess' : 'guesses'} each` },
+  best: { title: '⭐ Best Secret', tied: (n) => `${n} ${n === 1 ? 'vote' : 'votes'} each` },
+  poker: { title: '🥸 Best Poker Face', tied: (n) => `fooled ${n} ${n === 1 ? 'person' : 'people'} each` },
+};
+
+// A tie for a crown: the tied players race their reindeer up to the North
+// Pole, one tap at a time. First one there wins it.
+export function SecretsTiebreak() {
+  const { view, act, code, sess, offset } = useGame();
+  const t = view.secrets;
+  const now = useNow(offset, 100);
+  const meId = view.me.id;
+  const host = view.players.find((p) => p.host);
+  const crown = CROWN[t.crown];
+  const nameOf = (p) => (p.id === meId ? 'You' : p.name);
+
+  // My taps count here straight away, and go to the server a few times a second.
+  // (Starting from what the server has, for a phone that reloads mid-race.)
+  const onServer = t.racers.find((r) => r.id === meId)?.taps || 0;
+  const server = useRef(onServer);
+  server.current = onServer;
+  const taps = useRef(onServer);
+  const sent = useRef({ n: 0, at: 0 });
+  const [mine, setMine] = useState(onServer);
+  const race = `${t.index}:${t.startsAt}`;
+  useEffect(() => {
+    taps.current = server.current;
+    sent.current = { n: 0, at: 0 };
+    setMine(server.current);
+  }, [race]);
+  const send = () => {
+    const n = taps.current;
+    if (n <= server.current || (n === sent.current.n && performance.now() - sent.current.at < 600)) return;
+    sent.current = { n, at: performance.now() };
+    sendAction(code, sess, { type: 'tap', index: t.index, count: n }).catch(() => {});
+  };
+  useEffect(() => {
+    if (t.stage !== 'go' || !t.racing) return;
+    const id = setInterval(send, 150);
+    return () => clearInterval(id);
+  }, [race, t.stage, t.racing]);
+
+  const going = t.stage === 'go';
+  const countdown = going && now < t.startsAt ? Math.ceil((t.startsAt - now) / 1000) : 0;
+  const live = going && !countdown;
+  const left = live ? Math.max(0, Math.ceil((t.endsAt - now) / 1000)) : 0;
+  const shout = countdown || (live && now - t.startsAt < 900 ? 'GO!' : null);
+
+  // 3, 2, 1, go! and a fanfare at the end.
+  useEffect(() => {
+    if (countdown) sfx.tick();
+  }, [countdown]);
+  useEffect(() => {
+    if (live) sfx.jingle();
+  }, [live]);
+  useEffect(() => {
+    if (t.stage === 'done') (t.how === 'shared' ? sfx.reveal : sfx.fanfare)();
+  }, [t.stage, t.index]);
+
+  const tap = (e) => {
+    e.preventDefault();
+    if (!live || taps.current >= t.goal) return;
+    taps.current += 1;
+    setMine(taps.current);
+    sfx.tick();
+    if (taps.current >= t.goal) send();
+  };
+
+  // The host's buttons wait a moment after each change, so a thumb still
+  // tapping away at the race can't skip ahead (past the winner, or into the
+  // next race) by accident.
+  const [calm, setCalm] = useState(false);
+  useEffect(() => {
+    setCalm(false);
+    const id = setTimeout(() => setCalm(true), 1500);
+    return () => clearTimeout(id);
+  }, [t.index, t.stage]);
+
+  const progress = (r) => (r.id === meId && going && t.racing ? Math.max(mine, r.taps) : r.taps);
+  const done = t.stage === 'done';
+  const winner = t.winner ? nameOf(t.winner) : '';
+  const wins = t.winner?.id === meId ? 'win' : 'wins';
+  const verdict = !done
+    ? null
+    : {
+        finish: [`🏆 ${winner} ${wins}!`, 'First to the North Pole'],
+        time: [`🏆 ${winner} ${wins}!`, '⏱ Time’s up: furthest along'],
+        santa: [`🎅 Santa picked ${winner}!`, 'Nobody tapped in time'],
+        shared: ['🤝 A shared crown!', `${listNames(t.racers.map(nameOf))} share it`],
+      }[t.how];
+  const small = t.racers.length > 4;
+
+  return html`<div class="tiebreak">
+    ${done ? html`<${Confetti} burst=${race} colors=${XMAS_COLORS} />` : null}
+    <p class="eyebrow">🦌 Reindeer race${t.total > 1 ? ` · ${t.index + 1} of ${t.total}` : ''}</p>
+    <div class="tie-head"><h1 class="screen-title">It’s a tie!</h1><span class="pill pill-gold">${crown.title}</span></div>
+    <p class="screen-sub">${listNames(t.racers.map(nameOf))}: ${crown.tied(t.score)}. First reindeer to the North Pole wins!</p>
+
+    <div class="card race" style=${{ '--n': t.racers.length }}>
+      <div class="race-pole"><span>🎅 North Pole</span></div>
+      <div class="race-lanes">
+        ${t.racers.map((r) => {
+          const n = progress(r);
+          const won = done && (t.winner?.id === r.id || t.how === 'shared');
+          return html`<div class="lane ${r.id === meId ? 'me' : ''} ${won ? 'won' : ''}" key=${r.id}>
+            <div class="lane-track">
+              <span class="lane-deer" style=${{ bottom: `calc(${Math.min(1, n / t.goal)} * (100% - 40px))` }}>🦌</span>
+            </div>
+            <div class="lane-who">
+              <${Avatar} p=${r} size=${small ? 24 : 30} crown=${won} />
+              <span class="lane-name">${nameOf(r)}${t.startsAt ? html`<small>${n}/${t.goal}</small>` : null}</span>
+            </div>
+          </div>`;
+        })}
+      </div>
+      ${shout ? html`<div class="race-shout" key=${shout}>${shout}</div>` : null}
+      ${verdict
+        ? html`<div class="race-banner" key=${race}>
+            <div class="qz-winners">
+              ${(t.winner ? [t.winner] : t.racers).map((p) => html`<${Avatar} key=${p.id} p=${p} size=${t.winner ? 64 : 44} crown />`)}
+            </div>
+            <h2>${verdict[0]}</h2>
+            <p>${verdict[1]}</p>
+          </div>`
+        : null}
+    </div>
+
+    ${t.secrets.length
+      ? html`<section class="section">
+          <div class="section-head"><h2>The tied secrets</h2></div>
+          <div class="tie-secrets">
+            ${t.secrets.map((x) => {
+              const who = t.racers.find((r) => r.id === x.id);
+              return html`<div class="tie-secret" key=${x.id}><${Avatar} p=${who} size=${26} /><span>“${x.text}”</span></div>`;
+            })}
+          </div>
+        </section>`
+      : null}
+
+    <div class="dock">
+      ${going && t.racing
+        ? html`<button class="race-tap ${live ? 'on' : ''}" type="button" onPointerDown=${tap} onContextMenu=${(e) => e.preventDefault()} disabled=${!live}>
+            ${live ? html`<span>🦌 TAP! TAP! TAP!</span><small>${Math.min(mine, t.goal)} / ${t.goal} · ⏱ ${left}s</small>` : html`<span>Get ready…</span>`}
+          </button>`
+        : going
+          ? html`<div class="card center" style=${{ padding: '14px' }}><strong>📣 Cheer them on!${live ? ` · ⏱ ${left}s` : ''}</strong></div>`
+          : view.me.host
+            ? done
+              ? html`<button class="btn btn-gold btn-block btn-xl" disabled=${!calm} onClick=${() => (sfx.pop(), act({ type: 'raceNext', index: t.index }))}>
+                  ${t.index + 1 < t.total ? '🦌 Next race' : '🏆 See the winners'}
+                </button>`
+              : html`<div class="stack">
+                  <button class="btn btn-hot btn-block btn-xl" disabled=${!calm} onClick=${() => (sfx.drumroll(), act({ type: 'raceGo', index: t.index }))}>🚦 Ready, set… GO!</button>
+                  <button class="btn btn-quiet btn-block" disabled=${!calm} onClick=${() => (sfx.pop(), act({ type: 'share', index: t.index }))}>🤝 Share the crown instead</button>
+                </div>`
+            : html`<div class="card center" style=${{ padding: '14px' }}>
+                <strong class="dots">${done ? `Waiting for ${host ? host.name : 'the host'}` : t.racing ? `Thumbs ready! ${host ? host.name : 'The host'} starts the race` : `Waiting for ${host ? host.name : 'the host'} to start the race`}</strong>
+              </div>`}
+    </div>
+  </div>`;
+}
+
 // ------------------------------------------------------------ the winners
 
 export function secretsSnapshot(view) {
@@ -654,7 +830,11 @@ function Award({ title, className = '', people, nameOf, meta, children }) {
 export function SecretsRecap({ data, live }) {
   const f = data.secrets;
   const top = f.detectives[0];
-  const sleuths = top && top.points > 0 ? f.detectives.filter((d) => d.points === top.points) : [];
+  const raced = f.raced || {};
+  const sleuths = top && top.points > 0
+    ? f.detectives.filter((d) => (raced.detective ? d.id === raced.detective : d.points === top.points))
+    : [];
+  const race = (crown) => (raced[crown] ? ' · 🦌 won the reindeer race' : '');
   const nameOf = (p) => (p.id === data.meId ? 'You' : p.name);
   const poker = f.pokerFace || [];
   const fooled = poker[0]?.fooled || 0;
@@ -670,14 +850,14 @@ export function SecretsRecap({ data, live }) {
     <div class="stack section awards">
       <${Award} title="🔍 Top Detective" className="detective" people=${sleuths} nameOf=${nameOf}
         meta=${sleuths.length
-          ? `${top.points} right ${top.points === 1 ? 'guess' : 'guesses'}${sleuths.length > 1 ? ' each' : ` out of ${top.tried}`}`
+          ? `${top.points} right ${top.points === 1 ? 'guess' : 'guesses'}${sleuths.length > 1 ? ' each' : ` out of ${sleuths[0].tried}`}${race('detective')}`
           : 'Nobody cracked a single secret! 🥸'} />
       ${f.best.length
         ? html`<${Award} title="⭐ Best Secret" className="best">
             ${f.best.map(
               (b) => html`<div class="award-secret" key=${b.id}>
                 <p class="secret-quote">“${b.text}”</p>
-                <p class="award-by"><${Avatar} p=${b.author} size=${34} crown /><strong>${nameOf(b.author)}</strong><span class="muted">· ${b.votes} ${b.votes === 1 ? 'vote' : 'votes'}</span></p>
+                <p class="award-by"><${Avatar} p=${b.author} size=${34} crown /><strong>${nameOf(b.author)}</strong><span class="muted">· ${b.votes} ${b.votes === 1 ? 'vote' : 'votes'}${race('best')}</span></p>
               </div>`,
             )}
           </${Award}>`
@@ -686,7 +866,7 @@ export function SecretsRecap({ data, live }) {
         ? html`<${Award} title="🥸 Best Poker Face" className="poker" people=${poker.map((x) => x.author)} nameOf=${nameOf}
             meta=${poker.length > 1
               ? `Fooled ${fooled} ${fooled === 1 ? 'person' : 'people'} each`
-              : `Fooled ${fooled} of ${poker[0].guessed} ${poker[0].guessed === 1 ? 'person' : 'people'}`} />`
+              : `Fooled ${fooled} of ${poker[0].guessed} ${poker[0].guessed === 1 ? 'person' : 'people'}${race('poker')}`} />`
         : null}
     </div>
 

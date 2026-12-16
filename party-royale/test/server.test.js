@@ -302,3 +302,40 @@ test("santa's secrets: host one, and the invite says so", async () => {
   assert.equal((await act({ type: 'write', text: 'I once met Santa at a gas station.' })).status, 200);
   assert.equal((await act({ type: 'guessing' })).status, 400, 'needs more secrets first');
 });
+
+test("the lobby song: the server's clock, and the song sent in pieces", async () => {
+  const before = Date.now();
+  const { now } = await (await fetch(`${base}/api/time`)).json();
+  assert.ok(now >= before && now <= Date.now(), 'the server clock');
+
+  const whole = await fetch(`${base}/audio/santas-secrets.mp3`);
+  assert.equal(whole.status, 200);
+  assert.equal(whole.headers.get('content-type'), 'audio/mpeg');
+  assert.equal(whole.headers.get('accept-ranges'), 'bytes');
+  const size = Number(whole.headers.get('content-length'));
+  assert.equal((await whole.arrayBuffer()).byteLength, size);
+  assert.ok(size > 1_000_000);
+
+  const piece = await fetch(`${base}/audio/santas-secrets.mp3`, { headers: { range: 'bytes=100-199' } });
+  assert.equal(piece.status, 206);
+  assert.equal(piece.headers.get('content-range'), `bytes 100-199/${size}`);
+  assert.equal((await piece.arrayBuffer()).byteLength, 100);
+
+  const tail = await fetch(`${base}/audio/santas-secrets.mp3`, { headers: { range: 'bytes=-10' } });
+  assert.equal(tail.status, 206);
+  assert.equal(tail.headers.get('content-range'), `bytes ${size - 10}-${size - 1}/${size}`);
+  assert.equal((await tail.arrayBuffer()).byteLength, 10);
+
+  const rest = await fetch(`${base}/audio/santas-secrets.mp3`, { headers: { range: `bytes=${size - 5}-` } });
+  assert.equal((await rest.arrayBuffer()).byteLength, 5);
+
+  const past = await fetch(`${base}/audio/santas-secrets.mp3`, { headers: { range: `bytes=${size}-` } });
+  assert.equal(past.status, 416);
+  assert.equal(past.headers.get('content-range'), `bytes */${size}`);
+
+  const head = await fetch(`${base}/audio/santas-secrets.mp3`, { method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.equal(Number(head.headers.get('content-length')), size);
+
+  assert.equal((await fetch(`${base}/audio/nope.mp3`)).status, 404);
+});

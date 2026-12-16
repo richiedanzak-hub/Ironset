@@ -6,7 +6,9 @@
 // by itself when a phone wakes up.
 
 import http from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
 import { networkInterfaces } from 'node:os';
 import { dirname, extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,6 +34,8 @@ const TYPES = {
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
   '.txt': 'text/plain; charset=utf-8',
+  '.mp3': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
 };
 
 const SECURITY_HEADERS = {
@@ -255,6 +259,10 @@ export function createApp({
     const [section, code, action] = parts;
     const method = req.method;
 
+    // The server's clock, for phones that need to agree on the time to the
+    // millisecond (the Santa's Secrets song plays at the same spot on all of them).
+    if (section === 'time' && method === 'GET') return sendJson(res, 200, { now: now() });
+
     if (section === 'config' && method === 'GET') {
       return sendJson(res, 200, { music: music.source, movies: movies.source, publicUrl, lanUrl: lanUrl(port) });
     }
@@ -387,6 +395,8 @@ export function createApp({
     if (rel === '/' || rel.startsWith('/j/') || !extname(rel)) rel = '/index.html';
     const file = normalize(join(PUBLIC, rel));
     if (!file.startsWith(PUBLIC + sep)) throw new HttpError(404, 'Not found');
+    const type = TYPES[extname(file)] || 'application/octet-stream';
+    if (type.startsWith('audio/')) return sendMedia(req, res, file, type);
     let data;
     try {
       data = await readFile(file);
@@ -400,6 +410,52 @@ export function createApp({
       ...SECURITY_HEADERS,
     });
     res.end(req.method === 'HEAD' ? undefined : data);
+  }
+
+  // Songs go out in pieces on request (HTTP ranges): iPhones won't play
+  // audio from a server that can't, and it's how a phone jumps straight to
+  // the middle of a song.
+  async function sendMedia(req, res, file, type) {
+    let info;
+    try {
+      info = await stat(file);
+    } catch {
+      throw new HttpError(404, 'Not found');
+    }
+    if (!info.isFile()) throw new HttpError(404, 'Not found');
+    const size = info.size;
+    const headers = {
+      'content-type': type,
+      'accept-ranges': 'bytes',
+      'cache-control': 'public, max-age=86400',
+      'last-modified': info.mtime.toUTCString(),
+      ...SECURITY_HEADERS,
+    };
+    let start = 0;
+    let end = size - 1;
+    let status = 200;
+    const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+    if (range && (range[1] || range[2])) {
+      if (range[1]) {
+        start = Number(range[1]);
+        if (range[2]) end = Math.min(Number(range[2]), size - 1);
+      } else {
+        start = Math.max(0, size - Number(range[2]));
+      }
+      if (start >= size || start > end) {
+        res.writeHead(416, { 'content-range': `bytes */${size}`, ...SECURITY_HEADERS });
+        return res.end();
+      }
+      status = 206;
+      headers['content-range'] = `bytes ${start}-${end}/${size}`;
+    }
+    res.writeHead(status, { ...headers, 'content-length': end - start + 1 });
+    if (req.method === 'HEAD') return res.end();
+    try {
+      await pipeline(createReadStream(file, { start, end }), res);
+    } catch {
+      res.destroy(); // the phone hung up mid-song (it does that when it seeks)
+    }
   }
 
   // -------------------------------------------------------------- server

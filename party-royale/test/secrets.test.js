@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as game from '../src/game.js';
-import { LOCK_MS, MIN_SECRETS, SECRET_MAX } from '../src/secrets.js';
+import { LOCK_MS, MIN_SECRETS, RACE_COUNTDOWN_MS, RACE_GOAL, RACE_MS, SECRET_MAX } from '../src/secrets.js';
 
 const T0 = 1_700_000_000_000;
 const rng = () => 0;
@@ -58,10 +58,10 @@ function revealAll(room, host) {
 test("santa's secrets: its own kind of party, with its own rules", () => {
   const { room, ids } = party();
   assert.equal(room.game, 'secrets');
-  assert.deepEqual([room.settings.guessSeconds, room.settings.favorite, room.settings.pokerFace], [0, true, true]);
-  game.act(room, ids[0], { type: 'settings', settings: { guessSeconds: 60, favorite: false, pokerFace: false } }, T0);
-  game.act(room, ids[0], { type: 'settings', settings: { guessSeconds: 7, pokerFace: 'yes' } }, T0);
-  assert.deepEqual([room.settings.guessSeconds, room.settings.favorite, room.settings.pokerFace], [60, false, false], 'only the offered choices');
+  assert.deepEqual([room.settings.guessSeconds, room.settings.favorite, room.settings.pokerFace, room.settings.ties], [0, true, true, 'race']);
+  game.act(room, ids[0], { type: 'settings', settings: { guessSeconds: 60, favorite: false, pokerFace: false, ties: 'share' } }, T0);
+  game.act(room, ids[0], { type: 'settings', settings: { guessSeconds: 7, pokerFace: 'yes', ties: 'coin toss' } }, T0);
+  assert.deepEqual([room.settings.guessSeconds, room.settings.favorite, room.settings.pokerFace, room.settings.ties], [60, false, false, 'share'], 'only the offered choices');
   assert.throws(() => game.act(room, ids[1], { type: 'settings', settings: { guessSeconds: 30 } }, T0), /Only the host/);
   assert.throws(() => game.act(room, ids[1], { type: 'start' }, T0), /Only the host/);
   assert.throws(() => game.act(room, ids[0], { type: 'add', item: { title: 'x' } }, T0), /not available/);
@@ -161,7 +161,7 @@ test('the host can lock the guesses early, and a timer locks them by itself', ()
 });
 
 test('nothing gives a writer away until their secret is unwrapped', () => {
-  const { room, ids } = toGuessing();
+  const { room, ids } = toGuessing(undefined, { ties: 'share' });
   const telling = ['author', 'right', 'decoy', 'result', 'scores', 'points'];
   const leaks = () => ids.flatMap((pid) => keysOf(game.viewFor(room, pid, T0).secrets).filter((k) => telling.includes(k)));
   while (room.phase === 'guess') {
@@ -191,8 +191,25 @@ test('nothing gives a writer away until their secret is unwrapped', () => {
   assert.equal(room.phase, 'final');
 });
 
+// Mom always guesses right; Dad always guesses Kid; the others guess Mom. Then
+// everyone votes: Mom and Dad for Gran's secret, Kid and Gran for Dad's.
+function playTo(room, ids, end = 'reveal') {
+  const [mom, dad, kid, gran] = ids;
+  while (room.phase === 'guess') {
+    const writer = author(room);
+    for (const pid of ids) {
+      const pick = pid === mom ? writer : pid === dad ? kid : mom;
+      guess(room, pid, pick === pid ? ids.find((p) => p !== pid) : pick);
+    }
+    later(room);
+  }
+  const at = (pid) => room.secrets.order.indexOf(pid);
+  [[mom, gran], [dad, gran], [kid, dad], [gran, dad]].forEach(([pid, a]) => game.act(room, pid, { type: 'favorite', index: at(a) }, T0, rng));
+  if (end === 'end') revealAll(room, mom);
+}
+
 test('after the guessing: the vote for the best secret, still with no names, then the big reveal', () => {
-  const { room, ids } = toGuessing();
+  const { room, ids } = toGuessing(undefined, { ties: 'share' });
   const [mom, dad, kid, gran] = ids;
   const name = (pid) => room.players[pid].name;
   // Mom always guesses right; Dad always guesses Kid; the others guess Mom.
@@ -326,4 +343,99 @@ test('play again: fresh secrets with the same crowd, or back to the lobby', () =
   game.act(room, ids[0], { type: 'again' }, T0);
   assert.equal(room.phase, 'lobby');
   assert.equal(room.secrets, null);
+});
+
+test('the lobby song: every phone gets the same start, and a new game starts it again', () => {
+  const { room, ids } = party();
+  assert.equal(game.viewFor(room, ids[1], T0 + 5000).songAt, T0, 'from when the party was made');
+  assert.equal(game.viewFor(room, ids[2], T0 + 9000).songAt, T0, 'the same for everyone, whenever they joined');
+  game.act(room, ids[0], { type: 'start' }, T0 + 60_000);
+  assert.equal(game.viewFor(room, ids[1], T0 + 60_000).songAt, undefined, 'only in the lobby');
+  game.act(room, ids[0], { type: 'again' }, T0 + 90_000);
+  assert.equal(game.viewFor(room, ids[1], T0 + 90_000).songAt, T0 + 90_000, 'from the top for the next game');
+});
+
+test('a tie for a crown: the tied players race their reindeer to the North Pole', () => {
+  const { room, ids } = toGuessing();
+  const [mom, dad, kid, gran] = ids;
+  playTo(room, ids, 'end');
+  // Dad and Gran tie twice: 2 votes each for the Best Secret, and 2 people
+  // fooled each for the Best Poker Face. Mom is the only Top Detective.
+  assert.equal(room.phase, 'tiebreak');
+  assert.deepEqual(room.secrets.races.map((r) => r.crown), ['best', 'poker']);
+
+  let v = game.viewFor(room, kid, T0).secrets;
+  assert.deepEqual([v.index, v.total, v.crown, v.score, v.stage, v.goal, v.racing], [0, 2, 'best', 2, 'ready', RACE_GOAL, false]);
+  assert.deepEqual(v.racers.map((r) => r.id).sort(), [dad, gran].sort());
+  assert.deepEqual(v.secrets.map((x) => x.text).sort(), [SECRETS.Dad, SECRETS.Gran].sort(), 'the tied secrets');
+  assert.equal(game.viewFor(room, dad, T0).secrets.racing, true);
+
+  assert.throws(() => game.act(room, dad, { type: 'raceGo', index: 0 }, T0), /Only the host/);
+  game.act(room, mom, { type: 'raceGo', index: 0 }, T0, rng);
+  const go = T0 + RACE_COUNTDOWN_MS;
+  assert.deepEqual([room.secrets.stage, room.secrets.startsAt, room.secrets.endsAt], ['go', go, go + RACE_MS]);
+  const tap = (pid, count, t) => game.act(room, pid, { type: 'tap', index: 0, count }, t, rng);
+  tap(dad, 5, T0 + 1000);
+  assert.equal(room.secrets.taps[dad], undefined, 'no jumping the gun');
+  tap(kid, 5, go + 500);
+  assert.equal(room.secrets.taps[kid], undefined, 'only the racers race');
+  tap(gran, 12, go + 1000);
+  tap(dad, 40, go + 1000);
+  assert.equal(room.secrets.taps[gran], 12);
+  assert.ok(room.secrets.taps[dad] < RACE_GOAL, 'nobody taps that fast');
+  tap(dad, 10, go + 1100);
+  assert.ok(room.secrets.taps[dad] > 10, 'counts only go up');
+  tap(dad, RACE_GOAL, go + 2000);
+  assert.equal(room.secrets.stage, 'done');
+  v = game.viewFor(room, kid, T0).secrets;
+  assert.deepEqual([v.winner.id, v.how], [dad, 'finish'], 'first to the North Pole');
+  tap(gran, RACE_GOAL, go + 2100);
+  assert.equal(room.secrets.races[0].winner, dad, 'too late');
+
+  game.act(room, mom, { type: 'raceNext', index: 0 }, T0, rng);
+  v = game.viewFor(room, kid, T0).secrets;
+  assert.deepEqual([v.index, v.crown, v.stage, v.winner], [1, 'poker', 'ready', null]);
+  assert.ok(v.racers.every((r) => r.taps === 0), 'a fresh race');
+  assert.throws(() => game.act(room, kid, { type: 'share', index: 1 }, T0), /Only the host/);
+  game.act(room, mom, { type: 'share', index: 1 }, T0, rng);
+  v = game.viewFor(room, kid, T0).secrets;
+  assert.deepEqual([v.stage, v.winner, v.how], ['done', null, 'shared']);
+  game.act(room, mom, { type: 'raceNext', index: 1 }, T0, rng);
+  assert.equal(room.phase, 'final');
+
+  const f = game.viewFor(room, kid, T0).secrets;
+  assert.deepEqual(f.raced, { best: dad });
+  assert.deepEqual(f.best.map((x) => x.id), [dad], 'the Best Secret goes to the winner of the race');
+  assert.deepEqual(f.pokerFace.map((x) => x.id).sort(), [dad, gran].sort(), 'a shared crown');
+  assert.equal(f.detectives[0].id, mom);
+});
+
+test("a race nobody finishes: furthest along wins, and if nobody taps, Santa picks", () => {
+  const { room, ids } = toGuessing();
+  const [mom, dad, , gran] = ids;
+  playTo(room, ids, 'end');
+  game.act(room, mom, { type: 'raceGo', index: 0 }, T0, rng);
+  const go = T0 + RACE_COUNTDOWN_MS;
+  game.act(room, gran, { type: 'tap', index: 0, count: 10 }, go + 2000, rng);
+  game.act(room, dad, { type: 'tap', index: 0, count: 10 }, go + 2500, rng);
+  game.tick(room, go + RACE_MS - 1, rng);
+  assert.equal(room.secrets.stage, 'go');
+  game.tick(room, go + RACE_MS, rng);
+  assert.deepEqual([room.secrets.stage, room.secrets.races[0].winner, room.secrets.races[0].how], ['done', gran, 'time'], 'level, but Gran got there first');
+
+  game.act(room, mom, { type: 'raceNext', index: 0 }, T0, rng);
+  game.act(room, mom, { type: 'raceGo', index: 1 }, T0, rng);
+  game.tick(room, go + RACE_MS, rng);
+  const race = room.secrets.races[1];
+  assert.equal(race.how, 'santa');
+  assert.equal(race.winner, race.racers[0], 'Santa picks (with this rng, the first)');
+});
+
+test('with ties shared, the tied players share the crown', () => {
+  const { room, ids } = toGuessing(undefined, { ties: 'share' });
+  playTo(room, ids, 'end');
+  assert.equal(room.phase, 'final');
+  const f = game.viewFor(room, ids[0], T0).secrets;
+  assert.deepEqual(f.raced, {});
+  assert.equal(f.best.length, 2);
 });

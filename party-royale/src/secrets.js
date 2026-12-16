@@ -12,7 +12,7 @@
 // Pure, like the other games: `now` for time and `rng` for randomness. Who
 // wrote what never leaves the server until that secret is unwrapped.
 //
-// Phases:  lobby -> write -> guess -> vote -> reveal -> final
+// Phases:  lobby -> write -> guess -> vote -> reveal -> (tiebreak) -> final
 //   write   everyone writes a secret (and can change it until the guessing starts)
 //   guess   one secret at a time, no names: everyone guesses who wrote it
 //           ('guess'). Once everyone has (or time's up), the guesses lock
@@ -21,6 +21,9 @@
 //           with no names
 //   reveal  the host unwraps them one at a time: the guesses so far
 //           ('wrapped'), then who wrote it and who got it right ('open')
+//   tiebreak a tie for a crown? The tied players race their reindeer to the
+//           North Pole, tapping as fast as they can, while everyone watches
+//           ('ready', 'go', 'done'). Unless the house rules say to share it
 //   final   the Top Detective, the Best Secret and (optionally) the Best Poker Face
 
 import { GameError } from './game.js';
@@ -30,6 +33,7 @@ export const SECRETS_DEFAULTS = Object.freeze({
   guessSeconds: 0,   // time to guess each secret; 0 = until everyone has guessed
   favorite: true,    // vote for the best secret at the end
   pokerFace: true,   // crown whoever fooled the most people, a third winner
+  ties: 'race',      // a tie for a crown: 'race' (a reindeer race) or 'share'
 });
 
 export const GUESS_SECONDS = [0, 30, 60, 90];
@@ -37,6 +41,12 @@ export const LOCK_MS = 2000;      // a moment to see the guesses lock before the
 export const SECRET_MIN = 10;     // characters: a little more than "lol"
 export const SECRET_MAX = 280;
 export const MIN_SECRETS = 3;     // with two, everyone knows who wrote the other one
+export const TIES = ['race', 'share'];
+export const RACE_GOAL = 30;             // taps to reach the North Pole
+export const RACE_COUNTDOWN_MS = 3000;   // 3, 2, 1, go!
+export const RACE_MS = 20_000;           // then the furthest along wins
+const TAPS_PER_SECOND = 20;              // faster than any thumb: anything more is a glitch
+const TAP_GRACE_MS = 300;                // a phone whose clock runs a little fast
 
 export function cleanSecretsSettings(current, patch) {
   const next = { ...current };
@@ -44,6 +54,7 @@ export function cleanSecretsSettings(current, patch) {
   if (GUESS_SECONDS.includes(Number(p.guessSeconds))) next.guessSeconds = Number(p.guessSeconds);
   if (typeof p.favorite === 'boolean') next.favorite = p.favorite;
   if (typeof p.pokerFace === 'boolean') next.pokerFace = p.pokerFace;
+  if (TIES.includes(p.ties)) next.ties = p.ties;
   return next;
 }
 
@@ -139,7 +150,7 @@ function resultOf(s, i) {
 // How many secrets have been unwrapped: none until the reveal, then one by one.
 function unwrapped(room) {
   const s = room.secrets;
-  if (room.phase === 'final') return s.order.length;
+  if (room.phase === 'final' || room.phase === 'tiebreak') return s.order.length;
   if (room.phase !== 'reveal') return 0;
   return s.index + (s.stage === 'open' ? 1 : 0);
 }
@@ -161,8 +172,9 @@ export function secretsDone(room, pid) {
   return false;
 }
 
-// Everyone's done, or time's up; and after a lock, the next secret.
-export function settleSecrets(room, now) {
+// Everyone's done, or time's up; after a lock, the next secret; and the end
+// of a reindeer race nobody finished.
+export function settleSecrets(room, now, rng = Math.random) {
   const s = room.secrets;
   if (!s) return false;
   const people = here(room);
@@ -176,6 +188,10 @@ export function settleSecrets(room, now) {
   if (room.phase === 'guess' && s.stage === 'locked' && now >= s.endsAt) {
     if (s.index + 1 < s.order.length) beginSecret(room, s.index + 1, now);
     else afterGuessing(room);
+    return true;
+  }
+  if (room.phase === 'tiebreak' && s.stage === 'go' && now >= s.endsAt) {
+    timeUp(room, rng);
     return true;
   }
   if (room.phase === 'vote') {
@@ -281,16 +297,58 @@ export function secretsAct(room, pid, action, now, rng = Math.random) {
       if (s.index + 1 < s.order.length) {
         s.index += 1;
         s.stage = 'wrapped';
-      } else finish(room, now);
+      } else wrapUp(room, now);
+      return {};
+    }
+
+    case 'raceGo': {
+      // Host: 3, 2, 1, go!
+      requireHost(room, pid);
+      if (room.phase !== 'tiebreak' || s.stage !== 'ready' || action.index !== s.race) return {};
+      s.stage = 'go';
+      s.startsAt = now + RACE_COUNTDOWN_MS;
+      s.endsAt = s.startsAt + RACE_MS;
+      return {};
+    }
+
+    case 'tap': {
+      // A racer's taps so far, sent a few times a second (not one by one).
+      // Never an error: a tap that lands after the finish just doesn't count.
+      if (room.phase !== 'tiebreak' || s.stage !== 'go' || action.index !== s.race) return {};
+      if (!s.races[s.race].racers.includes(pid) || now < s.startsAt - TAP_GRACE_MS) return {};
+      const most = Math.floor((Math.max(0, now - s.startsAt + TAP_GRACE_MS) / 1000) * TAPS_PER_SECOND) + 3;
+      const n = Math.min(Math.floor(Number(action.count)) || 0, most, RACE_GOAL);
+      if (n > (s.taps[pid] || 0)) {
+        s.taps[pid] = n;
+        s.tapAt[pid] = now;
+        if (n >= RACE_GOAL) endRace(room, pid, 'finish');
+      }
+      return {};
+    }
+
+    case 'share': {
+      // Host: no race this time, they share the crown.
+      requireHost(room, pid);
+      if (room.phase === 'tiebreak' && s.stage !== 'done' && action.index === s.race) endRace(room, null, 'shared');
+      return {};
+    }
+
+    case 'raceNext': {
+      // Host: the next tie, or the winners.
+      requireHost(room, pid);
+      if (room.phase !== 'tiebreak' || s.stage !== 'done' || action.index !== s.race) return {};
+      if (s.race + 1 < s.races.length) startRace(room, s.race + 1);
+      else finish(room, now);
       return {};
     }
 
     case 'again': {
-      // Host: back to the lobby.
+      // Host: back to the lobby (and the song starts again from the top).
       requireHost(room, pid);
       room.phase = 'lobby';
       room.secrets = null;
       room.final = null;
+      room.songAt = now;
       return {};
     }
 
@@ -319,31 +377,97 @@ function detectives(room) {
     .sort((x, y) => y.points - x.points || x.tried - y.tried);
 }
 
-function finalView(room) {
+// Every secret: who wrote it, how many guessed it right, how many it fooled,
+// and its votes for the Best Secret.
+function recapOf(room) {
   const s = room.secrets;
   const votes = {};
   for (const author of Object.values(s.favorites)) votes[author] = (votes[author] || 0) + 1;
-  const fooled = (r) => Object.keys(r.guesses).length - r.right.length;
-  const recap = s.order.map((author, i) => {
+  return s.order.map((author, i) => {
     const r = resultOf(s, i);
+    const guessed = Object.keys(r.guesses).length;
     return {
       id: author,
       text: s.texts[author],
       author: personView(room, author),
       right: r.right.length,
-      guessed: Object.keys(r.guesses).length,
-      fooled: fooled(r),
+      guessed,
+      fooled: guessed - r.right.length,
       votes: votes[author] || 0,
     };
   });
-  const most = (list, key) => {
-    const top = Math.max(0, ...list.map((x) => x[key]));
-    return top > 0 ? list.filter((x) => x[key] === top) : [];
+}
+
+// The best (ties and all), as long as somebody scored at all.
+const most = (list, key) => {
+  const top = Math.max(0, ...list.map((x) => x[key]));
+  return top > 0 ? list.filter((x) => x[key] === top) : [];
+};
+
+// Who's in line for each crown (more than one means a tie).
+function contenders(room) {
+  const recap = recapOf(room);
+  return {
+    detective: most(detectives(room), 'points'),
+    best: room.settings.favorite ? most(recap, 'votes') : [],
+    poker: room.settings.pokerFace ? most(recap, 'fooled') : [],
   };
+}
+const CROWNS = ['detective', 'best', 'poker'];
+
+// After the last secret is unwrapped: a reindeer race for each tied crown
+// (if the house rules say so), then the winners.
+function wrapUp(room, now) {
+  const s = room.secrets;
+  const c = contenders(room);
+  s.races = room.settings.ties === 'race'
+    ? CROWNS.filter((crown) => c[crown].length > 1).map((crown) => ({ crown, racers: c[crown].map((x) => x.id), winner: null, how: null }))
+    : [];
+  if (!s.races.length) return finish(room, now);
+  room.phase = 'tiebreak';
+  startRace(room, 0);
+}
+
+function startRace(room, i) {
+  const s = room.secrets;
+  s.race = i;
+  s.stage = 'ready';
+  s.startsAt = null;
+  s.endsAt = null;
+  s.taps = {};
+  s.tapAt = {};
+}
+
+// how: 'finish' (first to the North Pole), 'time' (furthest along when time
+// ran out), 'santa' (nobody tapped, so Santa picked) or 'shared'.
+function endRace(room, winner, how) {
+  const s = room.secrets;
+  Object.assign(s.races[s.race], { winner, how, taps: { ...s.taps } });
+  s.stage = 'done';
+  s.endsAt = null;
+}
+
+// Time's up: the furthest along wins (level, whoever got there first).
+function timeUp(room, rng) {
+  const s = room.secrets;
+  const { racers } = s.races[s.race];
+  const best = Math.max(0, ...racers.map((id) => s.taps[id] || 0));
+  if (!best) return endRace(room, racers[Math.floor(rng() * racers.length)], 'santa');
+  const leaders = racers.filter((id) => (s.taps[id] || 0) === best).sort((a, b) => s.tapAt[a] - s.tapAt[b]);
+  endRace(room, leaders[0], 'time');
+}
+
+function finalView(room) {
+  const s = room.secrets;
+  const recap = recapOf(room);
+  // Crowns settled by a race go to the winner alone.
+  const raced = Object.fromEntries((s.races || []).filter((r) => r.winner).map((r) => [r.crown, r.winner]));
+  const only = (list, id) => (id ? list.filter((x) => x.id === id) : list);
   return {
     detectives: detectives(room),
-    best: room.settings.favorite ? most(recap, 'votes') : [],
-    pokerFace: room.settings.pokerFace ? most(recap, 'fooled') : [],
+    best: room.settings.favorite ? only(most(recap, 'votes'), raced.best) : [],
+    pokerFace: room.settings.pokerFace ? only(most(recap, 'fooled'), raced.poker) : [],
+    raced,
     recap,
   };
 }
@@ -431,6 +555,28 @@ export function secretsView(room, pid) {
           }
         : null,
       scores: detectives(room),
+    };
+  }
+
+  if (room.phase === 'tiebreak') {
+    const race = s.races[s.race];
+    const tied = contenders(room)[race.crown];
+    const by = { detective: 'points', best: 'votes', poker: 'fooled' }[race.crown];
+    return {
+      index: s.race,
+      total: s.races.length,
+      crown: race.crown,
+      score: tied[0]?.[by] || 0,           // what they tied on: right guesses, votes or people fooled
+      stage: s.stage,
+      startsAt: s.startsAt,
+      endsAt: s.endsAt,
+      goal: RACE_GOAL,
+      racing: race.racers.includes(pid),
+      racers: race.racers.map((id) => ({ ...personView(room, id), taps: (race.taps || s.taps)[id] || 0 })).filter((r) => r.id),
+      // Best Secret and Best Poker Face ties are about the secrets themselves.
+      secrets: race.crown === 'detective' ? [] : race.racers.map((id) => ({ id, text: s.texts[id] })),
+      winner: race.winner ? personView(room, race.winner) : null,
+      how: race.how,
     };
   }
 

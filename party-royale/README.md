@@ -55,6 +55,8 @@ The songs: well-known ones that fit the theme, one per artist, each checked to m
 
 The Christmas party game, with the whole app dressed for Christmas while it's on: twinkling lights strung across the top, snowflakes falling and snow on the ground, snow on every card, Santa hats on everyone's avatar, candy-cane buttons, a tree with presents in the lobby (and how many sleeps till Christmas), secrets on gift tags, a letter to Santa to write yours on, and red, evergreen and gold all over.
 
+**Our song in the lobby.** While everyone gathers, the Santa's Secrets theme song plays on every phone in the lobby, all at the same spot in the song: it plays from when the lobby opened, so someone joining late hears it midway, in step with everyone else, not from the top. Each phone checks the server's clock and keeps nudging itself back in step (within a few hundredths of a second). The words show as it's sung, so you can sing along. Tap 🔊 to turn it off on your phone (the words keep going); a phone that won't play sound until it's tapped shows ▶ and "Tap anywhere to hear it". It fades out when the game starts, and starts again from the top for the next game.
+
 1. **Write a secret.** Everyone writes one unique, silly, funny or just out-there story or fact about themselves that nobody knows. Stuck? Browse 70 ideas in 10 topics (🎄 Christmas, 👶 Growing up, 😳 Embarrassing, 🌍 Adventures, 🤹 Talents & quirks, 🍪 Food, 💼 Jobs & school, ⭐ Fame & luck, 🐾 Animals, 🙊 Confessions) and tap one to start your letter ("The weirdest job I ever had was…"), or tap 🎲 Surprise me. It's private: nobody sees anyone else's, and you can change yours until the guessing starts.
 2. **Guess who wrote it.** When everyone's in, the host starts the guessing. The secrets come out one at a time, in a random order, with no names. Read it out loud, then everyone taps who they think wrote it (and can change their mind until everyone has). The writer picks someone too, so nobody can tell whose it is from who's still guessing; their own pick doesn't count. Once everyone has guessed (or time's up, or the host taps ⏭ Lock it in now), the guesses lock and the next secret comes up. Nobody finds out who wrote any of them yet, so you can't work out the later ones by elimination.
 3. **Vote for the best secret.** After the last one, everyone votes for their favorite (not their own), still with no names: you vote for the story, not the storyteller.
@@ -68,7 +70,9 @@ Up to three champions, each crowned under a ribbon:
 | ⭐ **Best Secret** | The most votes |
 | 🥸 **Best Poker Face** | Fooled the most people with their secret |
 
-Then the detective standings and a recap of every secret with who wrote it, how many guessed it and its votes. It takes at least 3 secrets to play. House rules: an optional timer for each guess (30, 60 or 90 seconds), the Best Secret vote on or off, and the Best Poker Face on or off. Who wrote what, and who guessed right, stays on the server until each secret is unwrapped, so no phone can peek.
+**🦌 Ties: a reindeer race.** Tied for a crown? The tied players race their reindeer up to the North Pole. The host taps 🚦 Ready, set… GO!, there's a 3, 2, 1, and then the racers tap a big button as fast as they can: every tap flies their reindeer a little higher, live on everyone's phone. First to the North Pole (30 taps) wins the crown. If nobody gets there in 20 seconds, the one furthest along wins, and if nobody taps at all, Santa picks. The host can also tap 🤝 Share the crown instead. One race per tied crown, then the winners. (House rule: switch ties to 🤝 Share it to skip the races.)
+
+Then the detective standings and a recap of every secret with who wrote it, how many guessed it and its votes. It takes at least 3 secrets to play. House rules: an optional timer for each guess (30, 60 or 90 seconds), the Best Secret vote on or off, the Best Poker Face on or off, and ties settled by a 🦌 reindeer race or 🤝 shared. Who wrote what, and who guessed right, stays on the server until each secret is unwrapped, so no phone can peek.
 
 ## What's in a battle
 
@@ -146,6 +150,8 @@ src/music.js           Deezer / iTunes / song.link / built-in music list
 src/movies.js          TMDB / iTunes / built-in movie list
 src/*-catalog.js       the built-in backup lists
 public/js/             the app screens (home, lobby, submit, ideas, battle, final, quiz, secrets, past parties)
+public/js/song.js      the Santa's Secrets song: in step on every phone, with the words
+public/audio/          the Santa's Secrets song
 ```
 
 | Variable | What it does |
