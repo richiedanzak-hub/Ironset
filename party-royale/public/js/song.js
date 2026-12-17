@@ -3,10 +3,12 @@
 //
 // Each phone works out where the song should be from the server's clock: the
 // lobby opened at `songAt`, so the song is (now - songAt) in, going round and
-// round. It plays from there and keeps nudging itself back into step (a touch
-// faster or slower for a small slip, a jump for a big one). That needs the
-// server's time to within a few milliseconds, so it asks a few times and
-// trusts the quickest answer.
+// round. The phone loads the whole song first, then starts it at an exact
+// moment on its own speaker's clock (the Web Audio API can do that to a
+// fraction of a millisecond) and after that leaves it alone. No jumping about
+// and no speed changes you could hear: those made phones stutter. If a phone's
+// clock slowly wanders off, the song plays a hair faster or slower (at most
+// 0.3%, a twentieth of a semitone) until it's back in step.
 import { html, useEffect, useState } from './lib.js';
 import { store } from './api.js';
 import { sfx } from './sfx.js';
@@ -14,7 +16,7 @@ import { sfx } from './sfx.js';
 export const SONG = {
   src: '/audio/santas-secrets.mp3',
   title: "Santa's Secrets",
-  length: 171.26, // seconds
+  length: 171.2, // seconds, then round again
 };
 
 // When each line is sung: [from, to, words] in seconds.
@@ -67,197 +69,389 @@ export const LYRICS = [
 
 // ------------------------------------------------------------ the clock
 
-let clock = null; // { server, at, rtt }: the server's time at performance.now() `at`
+// The server's time is performance.now() + offset. The phone asks a few times
+// and trusts the quickest answer (the one the network threw off least).
+let clock = null; // { offset, rtt, at }
 let rough = null; // the live updates' idea of the server's clock, until then (a ref)
 let syncing = null;
+let syncAfter = 0;
 
 async function ask() {
   const t0 = performance.now();
   const res = await fetch('/api/time', { cache: 'no-store' });
   const { now } = await res.json();
   const t1 = performance.now();
-  return { server: now + (t1 - t0) / 2, at: t1, rtt: t1 - t0 };
+  return { offset: now - (t0 + t1) / 2, rtt: t1 - t0, at: t1 };
 }
 
 function syncClock() {
   syncing ||= (async () => {
-    const answers = [];
-    for (let i = 0; i < 5; i++) {
+    let best = null;
+    for (let i = 0; i < 6; i++) {
       try {
-        answers.push(await ask());
+        const answer = await ask();
+        if (!best || answer.rtt < best.rtt) best = answer;
       } catch {}
     }
-    const best = answers.sort((a, b) => a.rtt - b.rtt)[0];
-    if (best) clock = best;
+    if (!best) {
+      syncAfter = performance.now() + 5000;
+      return;
+    }
+    // A later check only takes over if it's about as quick, or the old answer
+    // is getting stale (clocks wander apart, slowly).
+    if (!clock || best.rtt <= clock.rtt * 1.5 + 4 || best.at - clock.at > 5 * 60_000) clock = best;
   })().finally(() => (syncing = null));
   return syncing;
 }
 
-const serverNow = () => (clock ? clock.server + (performance.now() - clock.at) : Date.now() + (rough?.current || 0));
-
-// ------------------------------------------------------------ the player
-
-const SILENT = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';
-const el = typeof Audio !== 'undefined' ? new Audio() : null;
-if (el) el.preload = 'auto';
+const mod = (x, n) => ((x % n) + n) % n;
+const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
+const serverAt = (perf) => perf + (clock ? clock.offset : Date.now() - performance.now() + (rough?.current || 0));
 
 let songAt = null; // set while a lobby wants the song
+// Where the song is (seconds in) at a moment on performance.now().
+const songPos = (perf) => mod((serverAt(perf) - songAt) / 1000, SONG.length);
+const position = () => (songAt == null ? null : songPos(performance.now()));
+
+// ------------------------------------------------------------ the sound
+
+const AC = typeof window !== 'undefined' ? window.AudioContext || window.webkitAudioContext : null;
+let ctx = null; // the phone's sound
+let buffer = null; // the whole song, ready to play
+let loading = null;
+let loadAfter = 0;
+let begins = 0.025; // where the music begins in `buffer` (see findStart)
+let voice = null; // what's playing: { src, gain, when, pos, rate }
 let listening = store.get('rr:song') ?? !sfx.muted; // this phone's choice
 let status = 'off'; // off | loading | playing | blocked | muted
-let unlocked = false; // has this phone let the player make a sound yet?
-let lead = 0.08; // seconds a jump takes to land; learned as it goes
-let landing = false; // just jumped: learn from where it landed
-let retryAt = 0;
+let unlocked = false; // has this phone let the page make a sound yet?
+let waking = false;
+let drifts = []; // the last few measurements, in seconds (more than 0: ahead)
+let jumpedAt = -Infinity;
+let idle = null;
+let idleAt = 0;
+let retry = null;
+let misses = 0;
+let runningSince = 0;
+const counts = { starts: 0, crossfades: 0, nudges: 0 }; // for tests
 const subs = new Set();
 const setStatus = (next) => {
   if (next === status) return;
   status = next;
   subs.forEach((fn) => fn(status));
 };
-
-const mod = (x, n) => ((x % n) + n) % n;
-const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
-const position = () => (songAt == null ? null : mod((serverNow() - songAt) / 1000, SONG.length));
-const isSong = () => !!el && el.src.split('#')[0].endsWith(SONG.src);
 const wanted = () => songAt != null && listening && !document.hidden;
 
-function begin() {
-  if (!el || !wanted()) return;
-  const pos = mod(position() + lead, SONG.length);
-  if (!isSong()) {
-    // Starts at the right spot even before the phone knows how long the song
-    // is (iPhones don't load a song until it's played).
-    el.src = `${SONG.src}#t=${pos.toFixed(2)}`;
-  } else if (el.readyState >= 1) {
-    el.currentTime = pos;
+function audio() {
+  if (!ctx && AC) {
+    try {
+      ctx = new AC();
+      ctx.onstatechange = changed;
+    } catch {
+      ctx = null;
+    }
   }
-  el.loop = true;
-  el.playbackRate = 1;
-  if (status !== 'playing') setStatus('loading');
-  el.play().then(
-    () => {
-      unlocked = true;
-      if (wanted()) setStatus('playing');
-      else el.pause();
-    },
-    (err) => {
-      if (!wanted()) return;
-      if (err?.name === 'NotAllowedError') setStatus('blocked'); // waits for a tap
-      else if (err?.name !== 'AbortError') retryAt = performance.now() + 3000;
-    },
-  );
+  return ctx;
 }
 
-// A few times a second: play, stop, or nudge back into step.
-function step() {
-  if (!el) return;
+// iPhones mute web sounds with the silent switch, unless the page says it's
+// playing music (like a music app does). Safari 16.4 and up.
+function session(type) {
+  try {
+    if (navigator.audioSession && navigator.audioSession.type !== type) navigator.audioSession.type = type;
+  } catch {}
+}
+
+// A moment of silence: some iPhones want a sound started during the tap.
+function blip(c) {
+  try {
+    const src = c.createBufferSource();
+    src.buffer = c.createBuffer(1, 1, 22050);
+    src.connect(c.destination);
+    src.start(0);
+  } catch {}
+}
+
+// Where the music begins in the decoded song. Phones put a different sliver
+// of silence in front of it (a few hundredths of a second), and the first note
+// is loud, so it's the first sample over a low bar.
+function findStart(buf) {
+  const chans = Array.from({ length: buf.numberOfChannels }, (_, i) => buf.getChannelData(i));
+  const n = Math.min(buf.length, Math.round(buf.sampleRate * 0.15));
+  for (let i = 0; i < n; i++) for (const c of chans) if (Math.abs(c[i]) > 0.012) return i / buf.sampleRate;
+  return 0.025;
+}
+
+function load() {
+  if (buffer || loading || performance.now() < loadAfter) return;
+  loading = (async () => {
+    const res = await fetch(SONG.src);
+    if (!res.ok) throw new Error(`song: ${res.status}`);
+    const bytes = await res.arrayBuffer();
+    const song = await new Promise((resolve, reject) => ctx.decodeAudioData(bytes, resolve, reject)?.catch?.(reject));
+    if (songAt == null) return; // left the lobby meanwhile
+    begins = findStart(song);
+    buffer = song;
+  })()
+    .catch(() => (loadAfter = performance.now() + 5000))
+    .finally(() => {
+      loading = null;
+      ensure();
+    });
+}
+
+// What the speaker is playing right now: the sound's own clock (contextTime)
+// for the bit coming out, and when that is on performance.now().
+function stamp() {
+  if (!ctx || ctx.state !== 'running') return null;
+  const now = performance.now();
+  if (ctx.getOutputTimestamp) {
+    const ts = ctx.getOutputTimestamp();
+    // (Not one left over from before it last went to sleep.)
+    if (ts.contextTime > 0 && ts.performanceTime >= runningSince && Math.abs(now - ts.performanceTime) < 1000) {
+      misses = 0;
+      return ts;
+    }
+    if (++misses < 20) return null; // only just woke up: give it a moment
+  }
+  const latency = (ctx.baseLatency || 0) + (ctx.outputLatency || 0);
+  return { contextTime: Math.max(0, ctx.currentTime - latency), performanceTime: now };
+}
+
+// The song position coming out of the speaker at a moment on performance.now().
+function heardAt(perf) {
+  const s = voice && stamp();
+  if (!s) return null;
+  const t = s.contextTime + (perf - s.performanceTime) / 1000;
+  return t < voice.when ? null : mod(voice.pos + (t - voice.when) * voice.rate, SONG.length);
+}
+
+function soon(ms = 120) {
+  retry ||= setTimeout(() => {
+    retry = null;
+    ensure();
+  }, ms);
+}
+
+// Start the song in step, a moment from now: fading in, or crossfading from
+// what was playing if that had wandered off.
+function play(fade = 0.2) {
+  const s = stamp();
+  if (!s) return soon();
+  const queued = Math.max(0, ctx.currentTime - s.contextTime); // made, but not out of the speaker yet
+  const perf = performance.now() + Math.max(0.12, queued + 0.06) * 1000;
+  const when = s.contextTime + (perf - s.performanceTime) / 1000;
+  const pos = songPos(perf);
+  const src = ctx.createBufferSource();
+  const gain = ctx.createGain();
+  src.buffer = buffer;
+  src.loop = true;
+  src.loopStart = begins;
+  src.loopEnd = Math.min(buffer.duration, begins + SONG.length);
+  gain.gain.value = 0;
+  gain.gain.setValueAtTime(0, when);
+  gain.gain.linearRampToValueAtTime(1, when + fade);
+  src.connect(gain);
+  gain.connect(ctx.destination);
+  src.start(when, begins + pos);
+  const old = voice;
+  voice = { src, gain, when, pos, rate: 1 };
+  drifts = [];
+  counts.starts += 1;
+  if (old) {
+    counts.crossfades += 1;
+    fadeOut(old, when, fade);
+  }
+  setStatus('playing');
+}
+
+// Fade a voice from wherever it is at `t` down to nothing, then let it go.
+function fadeOut(v, t, fade) {
+  const g = v.gain.gain;
+  try {
+    if (g.cancelAndHoldAtTime) g.cancelAndHoldAtTime(t);
+    else {
+      g.cancelScheduledValues(t);
+      g.setValueAtTime(g.value, t);
+    }
+    g.linearRampToValueAtTime(0, t + fade);
+  } catch {}
+  finish(v, t + fade);
+}
+
+function finish(v, at) {
+  v.src.onended = () => {
+    v.src.disconnect();
+    v.gain.disconnect();
+  };
+  try {
+    v.src.stop(at + 0.05);
+  } catch {}
+}
+
+// Once a second: how far off is this phone? A slow wander gets a tiny change
+// of speed; way off (it was paused, or the clock was wrong) starts over in
+// step, crossfading.
+function steer() {
+  const s = stamp();
+  if (!s || s.contextTime < voice.when + 0.3) return;
+  const heard = mod(voice.pos + (s.contextTime - voice.when) * voice.rate, SONG.length);
+  let d = heard - songPos(s.performanceTime);
+  if (d > SONG.length / 2) d -= SONG.length;
+  if (d < -SONG.length / 2) d += SONG.length;
+  drifts.push(d);
+  if (drifts.length > 5) drifts.shift();
+  if (drifts.length < 3) return;
+  const m = [...drifts].sort((a, b) => a - b)[drifts.length >> 1];
+  if (Math.abs(m) > 0.25 && performance.now() - jumpedAt > 10_000) {
+    jumpedAt = performance.now();
+    return play(0.3);
+  }
+  // Starts at 12ms off, stops under 4ms; back in step within half a minute.
+  const off = Math.abs(m) > (voice.rate === 1 ? 0.012 : 0.004);
+  const rate = off ? 1 + Math.round(clamp(-m / 15, -0.003, 0.003) * 2000) / 2000 : 1;
+  if (rate === voice.rate) return;
+  const t = ctx.currentTime + 0.05;
+  voice.pos = mod(voice.pos + (t - voice.when) * voice.rate, SONG.length);
+  voice.when = t;
+  voice.rate = rate;
+  voice.src.playbackRate.setValueAtTime(rate, t);
+  counts.nudges += 1;
+}
+
+// Nothing to play: fade out, then let the phone's sound sleep (and, once the
+// lobby's gone, let the song go from memory till the next one).
+function quiet(fade) {
+  if (voice) {
+    const v = voice;
+    voice = null;
+    fadeOut(v, ctx.currentTime, fade);
+    sleepAfter(fade * 1000 + 400);
+  } else if (!idle && (ctx?.state === 'running' || (songAt == null && buffer))) {
+    sleepAfter(300);
+  }
+}
+
+function sleepAfter(ms) {
+  const at = performance.now() + ms;
+  if (idle && at <= idleAt) return;
+  clearTimeout(idle);
+  idleAt = at;
+  idle = setTimeout(() => {
+    idle = null;
+    if (voice || wanted()) return;
+    if (ctx.state === 'running') ctx.suspend().catch(() => {});
+    session('auto');
+    if (songAt == null) buffer = null;
+  }, ms);
+}
+
+// The phone's sound is asleep: wake it. Phones only allow that from a tap
+// unless they've allowed it once already, so if it won't wake, ask for a tap.
+function wake() {
+  if (status === 'blocked') return;
+  setStatus('loading');
+  if (waking) return;
+  waking = true;
+  ctx.resume().catch(() => {});
+  setTimeout(() => {
+    waking = false;
+    if (wanted() && ctx.state !== 'running') setStatus('blocked');
+  }, 800);
+}
+
+function changed() {
+  if (ctx.state === 'running') {
+    unlocked = true;
+    runningSince = performance.now();
+    misses = 0;
+  } else if (voice) {
+    // Paused from outside (a phone call, the screen going off): it'll start
+    // over in step when the sound's back.
+    const v = voice;
+    voice = null;
+    finish(v, 0);
+  }
+  ensure();
+}
+
+// Make the sound match what's wanted. Runs often; cheap when nothing changes.
+function ensure() {
+  if (typeof document === 'undefined') return;
   if (!wanted()) {
-    if (isSong() && !el.paused) el.pause();
+    if (ctx) quiet(songAt == null ? 0.8 : 0.15);
     setStatus(songAt == null ? 'off' : listening ? 'loading' : 'muted');
     return;
   }
-  if (el.paused || !isSong()) {
-    if (status !== 'blocked' && performance.now() > retryAt) begin();
-    return;
-  }
-  if (el.seeking || el.readyState < 3) return;
-  if (status !== 'playing') setStatus('playing');
-  let drift = el.currentTime - position(); // ahead if more than 0
-  if (drift > SONG.length / 2) drift -= SONG.length;
-  if (drift < -SONG.length / 2) drift += SONG.length;
-  if (landing) {
-    landing = false;
-    lead = clamp(lead - drift, 0, 0.5);
-  }
-  const off = Math.abs(drift);
-  if (off > 0.2) {
-    // Too far to catch up gently: jump.
-    el.playbackRate = 1;
-    el.currentTime = mod(position() + lead, SONG.length);
-    landing = true;
-  } else if (off > 0.03 || (el.playbackRate !== 1 && off > 0.01)) {
-    const rate = drift > 0 ? 0.98 : 1.02;
-    if (el.playbackRate !== rate) el.playbackRate = rate;
-  } else if (el.playbackRate !== 1) {
-    el.playbackRate = 1;
-  }
+  clearTimeout(idle);
+  idle = null;
+  if (!clock && !syncing && performance.now() > syncAfter) syncClock().then(ensure);
+  const c = audio();
+  if (!c) return setStatus('off'); // no sound on this browser: just the words
+  session('playback');
+  load();
+  if (c.state !== 'running') return wake();
+  if (!buffer || !clock) return setStatus('loading');
+  if (!voice) return play();
+  steer();
 }
 
-function fadeOut() {
-  if (!el || el.paused || !isSong()) return;
-  let n = 0;
-  const down = () => {
-    if (songAt != null) return void (el.volume = 1); // back in a lobby already
-    n += 1;
-    try {
-      el.volume = Math.max(0, 1 - n / 12); // (iPhones ignore this and just stop)
-    } catch {}
-    if (n < 12) setTimeout(down, 60);
-    else {
-      el.pause();
-      el.volume = 1;
-    }
-  };
-  down();
+// Phones only start sound from a tap. The first tap anywhere wakes the sound
+// for a moment, which lets the lobby start the song by itself later; and if
+// the song is waiting on a tap, any tap starts it.
+function onTap(e) {
+  if (!AC || e.target?.closest?.('.song-btn')) return; // it has its own say
+  const want = wanted();
+  if (unlocked && !want) return;
+  const c = audio();
+  if (!c || c.state === 'running') return;
+  if (want) session('playback');
+  c.resume().catch(() => {});
+  blip(c);
+  if (status === 'blocked') setStatus('loading');
 }
 
-if (el) {
-  el.addEventListener('playing', () => isSong() && step());
-  // Phones only start sound from a tap. If the song is waiting on one, any tap
-  // starts it. Before that, the first tap anywhere plays a moment of silence,
-  // which lets the lobby start the song by itself later.
-  const onTap = (e) => {
-    if (e.target?.closest?.('.song-btn')) return; // it has its own say
-    if (songAt != null) {
-      if (listening && status === 'blocked') begin();
-      return;
-    }
-    if (unlocked || isSong()) return;
-    if (el.src !== SILENT) el.src = SILENT;
-    el.loop = false;
-    el.play().then(() => (unlocked = true), () => {});
-  };
+if (typeof document !== 'undefined') {
   for (const type of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) document.addEventListener(type, onTap, true);
   document.addEventListener('visibilitychange', () => {
     if (songAt == null) return;
-    if (!document.hidden) syncClock();
-    step();
+    if (!document.hidden) syncClock().then(ensure);
+    ensure();
   });
 }
 
 // The song's button: play it if it's waiting on a tap, otherwise turn it off
 // or back on for this phone.
 export function toggleSong() {
-  if (listening && status !== 'blocked') {
-    listening = false;
-    step();
-  } else {
-    listening = true;
-    retryAt = 0;
-    begin();
-  }
+  listening = !(listening && status !== 'blocked');
   store.set('rr:song', listening);
+  const c = listening && songAt != null ? audio() : null;
+  if (c && c.state !== 'running') {
+    session('playback');
+    c.resume().catch(() => {});
+    blip(c);
+    if (status === 'blocked') setStatus('loading');
+  }
+  ensure();
 }
 
 // While a lobby is on screen, the song plays. `offset` (a ref) is the live
-// updates' rough idea of the server's clock, for the first moments.
+// updates' rough idea of the server's clock, for the words until the phone
+// has asked the server itself.
 export function useLobbySong(at, offset) {
   useEffect(() => {
-    if (at == null || !el) return;
+    if (at == null) return;
     rough = offset;
     songAt = at;
-    retryAt = 0;
-    if (status === 'blocked') setStatus('loading');
-    syncClock().then(step);
-    step();
-    const tick = setInterval(step, 400);
-    const resync = setInterval(syncClock, 60_000);
+    syncClock().then(ensure);
+    ensure();
+    const tick = setInterval(ensure, 1000);
+    const resync = setInterval(() => syncClock().then(ensure), 60_000);
     return () => {
       clearInterval(tick);
       clearInterval(resync);
       songAt = null;
-      setStatus('off');
-      fadeOut();
+      ensure();
     };
   }, [at]);
 }
@@ -274,14 +468,14 @@ export function useSongStatus() {
 
 const lineAt = (pos) => LYRICS.findIndex(([from, to]) => pos >= from && pos < to);
 
-// The line being sung now (from the song when it's playing, from the clock
-// when it isn't, so phones with the sound off can sing along too).
+// The line being sung now, by the clock (so phones with the sound off can
+// sing along too).
 function useLine(on) {
   const [line, setLine] = useState(-1);
   useEffect(() => {
     if (!on) return;
     const look = () => {
-      const pos = el && isSong() && !el.paused && el.readyState >= 3 ? el.currentTime : position();
+      const pos = position();
       if (pos != null) setLine(lineAt(pos));
     };
     look();
@@ -291,16 +485,27 @@ function useLine(on) {
   return line;
 }
 
-// For tests: where this phone's song is.
+// For tests: what this phone is doing, and where its speaker is in the song at
+// a moment (in Date.now() milliseconds) next to where the server says it
+// should be.
 export const songState = () => ({
   status,
-  expected: position(),
-  at: el && isSong() ? el.currentTime : null,
-  paused: el?.paused ?? true,
-  rate: el?.playbackRate ?? 1,
+  songAt,
+  audio: ctx?.state ?? null,
   synced: !!clock,
-  lead,
+  rtt: clock?.rtt ?? null,
+  loaded: !!buffer,
+  begins,
+  rate: voice?.rate ?? null,
+  drift: drifts.length ? drifts[drifts.length - 1] : null,
+  expected: position(),
+  heard: heardAt(performance.now()),
+  ...counts,
 });
+export const songAtTime = (ms) => {
+  const perf = ms - performance.timeOrigin;
+  return { heard: heardAt(perf), expected: songAt == null ? null : songPos(perf) };
+};
 
 const ICON = { playing: '🔊', muted: '🔇', blocked: '▶\uFE0E', loading: '🎵', off: '🎵' };
 
