@@ -12,8 +12,9 @@
 // Pure, like the other games: `now` for time and `rng` for randomness. Who
 // wrote what never leaves the server until that secret is unwrapped.
 //
-// Phases:  lobby -> write -> guess -> vote -> reveal -> (tiebreak) -> final
-//   write   everyone writes a secret (and can change it until the guessing starts)
+// Phases:  lobby -> guess -> vote -> reveal -> (tiebreak) -> final
+//   lobby   everyone writes a secret as soon as they join (and can change it
+//           until the guessing starts); then the host starts the guessing
 //   guess   one secret at a time, no names: everyone guesses who wrote it
 //           ('guess'). Once everyone has (or time's up), the guesses lock
 //           ('locked') and, a moment later, the next secret comes up
@@ -88,16 +89,11 @@ const requirePhase = (room, ...phases) => {
 
 // ---------------------------------------------------------------- the game
 
-function startWriting(room) {
-  room.phase = 'write';
-  room.final = null;
-  room.secrets = { written: {} };
-}
-
 function startGuessing(room, now, rng) {
   const s = room.secrets;
-  const authors = Object.keys(s.written);
+  const authors = Object.keys(s?.written || {});
   if (authors.length < MIN_SECRETS) throw new GameError(`It takes at least ${MIN_SECRETS} secrets to play`);
+  room.final = null;
   s.order = shuffle(authors, rng);                                 // the order they're read out
   s.texts = Object.fromEntries(authors.map((pid) => [pid, s.written[pid].text]));
   s.guesses = s.order.map(() => ({}));                             // per secret: guesser -> who they picked
@@ -166,7 +162,7 @@ function finish(room, now) {
 export function secretsDone(room, pid) {
   const s = room.secrets;
   if (!s) return false;
-  if (room.phase === 'write') return !!s.written[pid];
+  if (room.phase === 'lobby') return !!s.written[pid];
   if (room.phase === 'guess') return !!s.guesses[s.index][pid];
   if (room.phase === 'vote') return !!s.favorites[pid];
   return false;
@@ -206,12 +202,12 @@ export function settleSecrets(room, now, rng = Math.random) {
   return false;
 }
 
-// A player left. While writing, their secret goes with them; once the
+// A player left. Before the guessing, their secret goes with them; once the
 // guessing has started, it stays in the game.
 export function forgetSecretsPlayer(room, pid) {
   const s = room.secrets;
   if (!s) return;
-  if (room.phase === 'write') delete s.written[pid];
+  if (room.phase === 'lobby') delete s.written[pid];
   if (room.phase === 'guess' && s.stage === 'guess') delete s.guesses[s.index][pid];
   if (s.favorites) delete s.favorites[pid];
 }
@@ -226,26 +222,21 @@ export function secretsAct(room, pid, action, now, rng = Math.random) {
       return {};
     }
 
-    case 'start': {
-      // Host: everyone writes their secret.
-      requireHost(room, pid);
-      requirePhase(room, 'lobby', 'final');
-      startWriting(room);
-      return {};
-    }
-
     case 'write': {
-      requirePhase(room, 'write');
+      // Anyone in the lobby, as soon as they join: a secret for the box (a
+      // second one replaces the first).
+      requirePhase(room, 'lobby');
       const text = cleanSecret(action.text);
       if (text.length < SECRET_MIN) throw new GameError('Tell us a little more! (at least a sentence)');
-      s.written[pid] = { text, at: now };
+      room.secrets ||= { written: {} };
+      room.secrets.written[pid] = { text, at: now };
       return {};
     }
 
-    case 'guessing': {
+    case 'start': {
       // Host: the secrets are in; let's guess.
       requireHost(room, pid);
-      requirePhase(room, 'write');
+      requirePhase(room, 'lobby');
       startGuessing(room, now, rng);
       return {};
     }
@@ -343,7 +334,8 @@ export function secretsAct(room, pid, action, now, rng = Math.random) {
     }
 
     case 'again': {
-      // Host: back to the lobby (and the song starts again from the top).
+      // Host: back to the lobby for new secrets (and the song starts again
+      // from the top).
       requireHost(room, pid);
       room.phase = 'lobby';
       room.secrets = null;
@@ -476,19 +468,20 @@ function finalView(room) {
 
 export function secretsView(room, pid) {
   const s = room.secrets;
-  if (!s) return null;
   const people = here(room);
   const done = people.filter((p) => secretsDone(room, p.id)).length;
 
-  if (room.phase === 'write') {
+  // The lobby: your own secret, and how many are in the box (never whose).
+  if (room.phase === 'lobby') {
     return {
-      mine: s.written[pid]?.text || null,
-      count: Object.keys(s.written).length,
+      mine: s?.written[pid]?.text || null,
+      count: s ? Object.keys(s.written).length : 0,
       done,
       min: MIN_SECRETS,
       max: SECRET_MAX,
     };
   }
+  if (!s) return null;
 
   // The writers to choose from, in alphabetical order (never the order the
   // secrets are read out, which would give them away).

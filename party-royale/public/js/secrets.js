@@ -192,13 +192,22 @@ export function SecretsRules() {
   </div>`;
 }
 
+// The lobby: everyone writes their secret as soon as they join, while the
+// song plays. The host starts the guessing once the secrets are in.
 export function SecretsLobby() {
   const { view, act, code, offset } = useGame();
+  const sx = view.secrets;
   const host = view.players.find((p) => p.host);
+  const here = view.players.filter((p) => p.online);
+  const waiting = here.filter((p) => !p.voted);
   const sleeps = sleepsTillChristmas();
   const crowns = crownsFor(view.settings).length;
+  const [editing, setEditing] = useState(!sx.mine);
+  const [guide, setGuide] = useGuide('secrets-write', { delay: 400 });
+  const writing = editing || !sx.mine;
   const start = () => {
-    sfx.jingle();
+    if (waiting.length && !confirm(`${listNames(waiting.map((p) => p.name))} ${waiting.length === 1 ? "hasn't" : "haven't"} written one yet. Start the guessing anyway?`)) return;
+    sfx.whoosh();
     act({ type: 'start' });
   };
   return html`<div>
@@ -210,6 +219,8 @@ export function SecretsLobby() {
     </div>
 
     ${view.songAt != null ? html`<${LobbySong} at=${view.songAt} offset=${offset} />` : null}
+
+    <${SecretLetter} editing=${writing} setEditing=${setEditing} onHelp=${() => (sfx.tap(), setGuide(true))} />
 
     <div class="card card-glow share-card section"><${ShareBody} code=${code} /></div>
     <${WhosHere} />
@@ -230,13 +241,18 @@ export function SecretsLobby() {
     <div class="dock">
       ${view.me.host
         ? html`<div>
-            <button class="btn btn-gold btn-block btn-xl" onClick=${start}>🎁 Start: write your secrets</button>
-            <p class="dock-note">${view.players.length < 3 ? 'You need at least 3 people' : 'Late arrivals can still write one'}</p>
+            <button class="btn btn-gold btn-block btn-xl" disabled=${sx.count < sx.min} onClick=${start}>🕵️ Start the guessing</button>
+            <p class="dock-note">${sx.count < sx.min
+              ? `It takes ${sx.min} secrets (${sx.count} so far)`
+              : waiting.length ? `Still writing: ${listNames(waiting.map((p) => p.name))}` : 'Everyone’s in! 🎄'}</p>
           </div>`
-        : html`<div class="card center" style=${{ padding: '16px' }}>
-            <strong class="dots">Waiting for ${host ? host.name : 'the host'} to start</strong>
-          </div>`}
+        : !writing
+          ? html`<div class="card center" style=${{ padding: '14px' }}>
+              <strong class="dots">${waiting.length ? `Waiting on ${listNames(waiting.map((p) => p.name).slice(0, 3))}` : `Waiting for ${host ? host.name : 'the host'} to start`}</strong>
+            </div>`
+          : null}
     </div>
+    <${GuideSheet} part="secrets-write" open=${guide} onClose=${() => setGuide(false)} />
   </div>`;
 }
 
@@ -270,19 +286,17 @@ function Ideas({ onPick }) {
   </section>`;
 }
 
-export function SecretsWrite() {
+// Your secret, in the lobby: a letter to Santa to write (with ideas), or,
+// once it's wrapped, the gift with your secret inside, yours to change until
+// the guessing starts.
+function SecretLetter({ editing, setEditing, onHelp }) {
   const { view, act } = useGame();
   const sx = view.secrets;
   const [text, setText] = useState(sx.mine || '');
-  const [editing, setEditing] = useState(!sx.mine);
   const [busy, setBusy] = useState(false);
-  const [guide, setGuide] = useGuide('secrets-write', { delay: 400 });
   const box = useRef(null);
   const idea = useRef('');
   const here = view.players.filter((p) => p.online);
-  const waiting = here.filter((p) => !p.voted);
-  const host = view.players.find((p) => p.host);
-  const open = editing || !sx.mine;
 
   const wrap = async () => {
     setBusy(true);
@@ -291,11 +305,6 @@ export function SecretsWrite() {
     if (!out) return;
     sfx.jingle();
     setEditing(false);
-  };
-  const start = () => {
-    if (waiting.length && !confirm(`${listNames(waiting.map((p) => p.name))} ${waiting.length === 1 ? "hasn't" : "haven't"} written one yet. Start the guessing anyway?`)) return;
-    sfx.whoosh();
-    act({ type: 'guessing' });
   };
   // Start the letter with an idea (checking first if it would wipe out
   // something they wrote themselves).
@@ -314,18 +323,14 @@ export function SecretsWrite() {
     }, 30);
   };
 
-  return html`<div>
-    <p class="eyebrow">🎄 Santa's Secrets</p>
-    <h1 class="screen-title">Write your secret</h1>
-    <p class="screen-sub">Something nobody here knows about you 🤫</p>
-    <button class="chip soft howto-chip" onClick=${() => (sfx.tap(), setGuide(true))}>❓ How to play</button>
-
-    ${open
-      ? html`<div class="card section xmas-letter">
+  return html`<section class="section secret-section">
+    <div class="section-head"><h2>✍️ Your secret</h2><button class="chip soft" onClick=${onHelp}>❓ How to play</button></div>
+    ${editing
+      ? html`<div class="card xmas-letter">
             <span class="letter-stamp" aria-hidden="true">🎅</span>
             <span class="letter-head">Dear Santa, here's my secret…</span>
             <textarea class="input secret-input" ref=${box} rows="5" maxlength=${sx.max} value=${text}
-              placeholder="e.g. I once got stuck in a revolving door for 20 minutes…"
+              placeholder="Something nobody here knows about you 🤫 e.g. I once got stuck in a revolving door for 20 minutes…"
               aria-label="Your secret" onInput=${(e) => setText(e.target.value)} />
             <div class="row" style=${{ marginTop: '8px' }}>
               <span class="small muted">${sx.max - text.length} characters left</span>
@@ -337,35 +342,19 @@ export function SecretsWrite() {
             </button>
           </div>
           <${Ideas} onPick=${takeIdea} />`
-      : html`<div class="card section gift-card">
+      : html`<div class="card gift-card">
           <span class="gift-bow" aria-hidden="true">🎀</span>
           <strong>Your secret is wrapped!</strong>
           <p class="secret-quote">“${sx.mine}”</p>
-          <p class="small muted">Only you can see this 🤫</p>
+          <p class="small muted">Only you can see this 🤫 You can change it until the guessing starts.</p>
           <button class="btn btn-ghost btn-sm" onClick=${() => (setText(sx.mine), setEditing(true))}>✏️ Change it</button>
         </div>`}
 
     <div class="voters">
-      <p class="small muted" style=${{ fontWeight: 800 }}>🎁 ${sx.count} of ${here.length} wrapped</p>
+      <p class="small muted" style=${{ fontWeight: 800 }}>🎁 ${sx.count ? `${sx.count} ${sx.count === 1 ? 'secret' : 'secrets'} wrapped so far` : 'No secrets wrapped yet'}</p>
       <${Faces} people=${here} />
     </div>
-
-    <div class="dock">
-      ${view.me.host
-        ? html`<div>
-            <button class="btn btn-gold btn-block btn-xl" disabled=${sx.count < sx.min} onClick=${start}>🕵️ Start guessing</button>
-            <p class="dock-note">${sx.count < sx.min
-              ? `It takes ${sx.min} secrets (${sx.count} so far)`
-              : waiting.length ? `Still writing: ${listNames(waiting.map((p) => p.name))}` : "Everyone's in! 🎄"}</p>
-          </div>`
-        : sx.mine && !editing
-          ? html`<div class="card center" style=${{ padding: '14px' }}>
-              <strong class="dots">${waiting.length ? `Waiting on ${listNames(waiting.map((p) => p.name).slice(0, 3))}` : `Waiting for ${host ? host.name : 'the host'}`}</strong>
-            </div>`
-          : null}
-    </div>
-    <${GuideSheet} part="secrets-write" open=${guide} onClose=${() => setGuide(false)} />
-  </div>`;
+  </section>`;
 }
 
 // ------------------------------------------------------------ guessing
@@ -902,9 +891,9 @@ export function SecretsFinal() {
     <${SecretsRecap} data=${data} live />
     <div class="dock">
       ${view.me.host
-        ? html`<div class="row">
-            <button class="btn btn-ghost" style=${{ flex: 1 }} onClick=${() => (sfx.pop(), act({ type: 'again' }))}>⚙️ New game</button>
-            <button class="btn btn-hot" style=${{ flex: 1.4 }} onClick=${() => (sfx.jingle(), act({ type: 'start' }))}>🎁 Play again</button>
+        ? html`<div>
+            <button class="btn btn-hot btn-block btn-xl" onClick=${() => (sfx.jingle(), act({ type: 'again' }))}>🎁 Play again</button>
+            <p class="dock-note">Back to the lobby to write new secrets</p>
           </div>`
         : html`<div class="card center" style=${{ padding: '14px' }}><strong>🎄 Merry Christmas!</strong></div>`}
     </div>

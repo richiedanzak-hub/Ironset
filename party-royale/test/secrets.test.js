@@ -21,12 +21,11 @@ const SECRETS = {
   Gran: 'I can still do a cartwheel, and I did one last week.',
 };
 
-// Everyone writes their secret, then the host starts the guessing.
+// Everyone writes their secret in the lobby, then the host starts the guessing.
 function toGuessing(names = ['Mom', 'Dad', 'Kid', 'Gran'], settings = null) {
   const { room, ids } = party(names, settings);
-  game.act(room, ids[0], { type: 'start' }, T0);
   names.forEach((name, i) => game.act(room, ids[i], { type: 'write', text: SECRETS[name] }, T0));
-  game.act(room, ids[0], { type: 'guessing' }, T0, rng);
+  game.act(room, ids[0], { type: 'start' }, T0, rng);
   return { room, ids };
 }
 
@@ -68,11 +67,10 @@ test("santa's secrets: its own kind of party, with its own rules", () => {
   assert.equal(game.viewFor(room, ids[0], T0).game, 'secrets');
 });
 
-test('writing: one secret each, kept private, and you can change yours until the guessing starts', () => {
+test('writing: as soon as you join, one secret each, kept private, and yours to change until the guessing starts', () => {
   const { room, ids } = party();
   const [mom, dad, kid] = ids;
-  game.act(room, mom, { type: 'start' }, T0);
-  assert.equal(room.phase, 'write');
+  assert.deepEqual(game.viewFor(room, kid, T0).secrets, { mine: null, count: 0, done: 0, min: MIN_SECRETS, max: SECRET_MAX }, 'the box is open in the lobby');
   assert.throws(() => game.act(room, dad, { type: 'write', text: 'lol' }, T0), /a little more/);
   game.act(room, dad, { type: 'write', text: '  I was an extra in   a shampoo\n commercial.  ' }, T0);
   assert.equal(room.secrets.written[dad].text, 'I was an extra in a shampoo commercial.', 'tidied up');
@@ -88,9 +86,17 @@ test('writing: one secret each, kept private, and you can change yours until the
   assert.equal(game.viewFor(room, dad, T0).secrets.mine, SECRETS.Dad, 'but you see yours');
   assert.equal(kidSees.players.find((p) => p.id === dad).voted, true, 'faces show who has written');
   assert.equal(kidSees.players.find((p) => p.id === kid).voted, false);
+  assert.equal(kidSees.secrets.done, 2);
+  assert.equal(room.phase, 'lobby', 'writing never starts anything');
 
-  assert.throws(() => game.act(room, mom, { type: 'guessing' }, T0, rng), new RegExp(`at least ${MIN_SECRETS}`));
-  assert.throws(() => game.act(room, dad, { type: 'guessing' }, T0, rng), /Only the host/);
+  // The host starts the guessing, once there are enough secrets.
+  assert.throws(() => game.act(room, mom, { type: 'start' }, T0, rng), new RegExp(`at least ${MIN_SECRETS}`));
+  game.act(room, kid, { type: 'write', text: SECRETS.Kid }, T0);
+  assert.throws(() => game.act(room, dad, { type: 'start' }, T0, rng), /Only the host/);
+  game.act(room, mom, { type: 'start' }, T0, rng);
+  assert.equal(room.phase, 'guess');
+  assert.deepEqual([...room.secrets.order].sort(), [mom, dad, kid].sort(), 'Gran had not written one, so hers is not in it');
+  assert.throws(() => game.act(room, ids[3], { type: 'write', text: SECRETS.Gran }, T0), /not available/, 'the box closes when the guessing starts');
 });
 
 test('guessing: the secret, but never who wrote it, not even once everyone has guessed', () => {
@@ -315,10 +321,15 @@ test('the Best Poker Face can be switched off', () => {
 
 test('people coming and going', () => {
   const { room, ids } = party();
-  game.act(room, ids[0], { type: 'start' }, T0);
   game.act(room, ids[3], { type: 'write', text: SECRETS.Gran }, T0);
   game.act(room, ids[3], { type: 'leave' }, T0, rng);
-  assert.equal(room.secrets.written[ids[3]], undefined, 'leaving while writing takes the secret along');
+  assert.equal(room.secrets.written[ids[3]], undefined, 'leaving before the guessing takes the secret along');
+  // Someone who wrote one and then put their phone down is still in it.
+  game.act(room, ids[2], { type: 'write', text: SECRETS.Kid }, T0);
+  game.disconnect(room, ids[2], T0);
+  game.tick(room, T0 + 60 * 60_000, rng);
+  assert.equal(room.players[ids[2]].online, false);
+  assert.equal(room.secrets.written[ids[2]].text, SECRETS.Kid, 'a phone going to sleep keeps its secret in the box');
 
   const g = toGuessing();
   const writer = author(g.room);
@@ -333,23 +344,27 @@ test('people coming and going', () => {
   assert.equal(g.room.secrets.guesses[0][late], writer);
 });
 
-test('play again: fresh secrets with the same crowd, or back to the lobby', () => {
+test('play again: back to the lobby with the same crowd, to write new secrets', () => {
   const { room, ids } = toGuessing(['Mom', 'Dad', 'Kid'], { favorite: false });
   skipGuessing(room, ids[0]);
   revealAll(room, ids[0]);
-  game.act(room, ids[0], { type: 'start' }, T0);
-  assert.equal(room.phase, 'write');
-  assert.deepEqual(room.secrets.written, {});
+  assert.throws(() => game.act(room, ids[0], { type: 'start' }, T0, rng), /not available/, 'new secrets first');
   game.act(room, ids[0], { type: 'again' }, T0);
   assert.equal(room.phase, 'lobby');
   assert.equal(room.secrets, null);
+  assert.equal(room.order.length, 3);
+  assert.equal(game.viewFor(room, ids[1], T0).secrets.count, 0, 'an empty box');
+  game.act(room, ids[1], { type: 'write', text: SECRETS.Dad }, T0);
+  assert.equal(game.viewFor(room, ids[1], T0).secrets.mine, SECRETS.Dad);
 });
 
 test('the lobby song: every phone gets the same start, and a new game starts it again', () => {
   const { room, ids } = party();
   assert.equal(game.viewFor(room, ids[1], T0 + 5000).songAt, T0, 'from when the party was made');
   assert.equal(game.viewFor(room, ids[2], T0 + 9000).songAt, T0, 'the same for everyone, whenever they joined');
-  game.act(room, ids[0], { type: 'start' }, T0 + 60_000);
+  assert.equal(game.viewFor(room, ids[1], T0 + 30_000).songAt, T0, 'writing secrets does not restart it');
+  ['Mom', 'Dad', 'Kid'].forEach((name, i) => game.act(room, ids[i], { type: 'write', text: SECRETS[name] }, T0 + 30_000));
+  game.act(room, ids[0], { type: 'start' }, T0 + 60_000, rng);
   assert.equal(game.viewFor(room, ids[1], T0 + 60_000).songAt, undefined, 'only in the lobby');
   game.act(room, ids[0], { type: 'again' }, T0 + 90_000);
   assert.equal(game.viewFor(room, ids[1], T0 + 90_000).songAt, T0 + 90_000, 'from the top for the next game');

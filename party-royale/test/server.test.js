@@ -298,9 +298,8 @@ test("santa's secrets: host one, and the invite says so", async () => {
   const invite = await (await fetch(`${base}/api/rooms/${host.code}`)).json();
   assert.equal(invite.game, 'secrets');
   const act = (action) => post(`/api/rooms/${host.code}/act`, { p: host.playerId, s: host.secret, action });
-  assert.equal((await act({ type: 'start' })).status, 200);
-  assert.equal((await act({ type: 'write', text: 'I once met Santa at a gas station.' })).status, 200);
-  assert.equal((await act({ type: 'guessing' })).status, 400, 'needs more secrets first');
+  assert.equal((await act({ type: 'write', text: 'I once met Santa at a gas station.' })).status, 200, 'writing, straight from the lobby');
+  assert.equal((await act({ type: 'start' })).status, 400, 'needs more secrets first');
 });
 
 test("the lobby song: the server's clock, and the song sent in pieces", async () => {

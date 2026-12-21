@@ -657,7 +657,7 @@ export function act(room, pid, action, now, rng = Math.random) {
   switch (type) {
     case 'profile': {
       if (room.game === 'quiz') requirePhase(room, 'lobby');
-      else if (room.game === 'secrets') requirePhase(room, 'lobby', 'write');
+      else if (room.game === 'secrets') requirePhase(room, 'lobby');
       else requirePhase(room, 'lobby', 'submit');
       const name = cleanText(action.name, LIMITS.name) || me.name;
       const clash = playerList(room).find((p) => p.id !== pid && p.name.toLowerCase() === name.toLowerCase());

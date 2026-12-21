@@ -4,7 +4,7 @@
 //   fill    battle games, while everyone adds picks to the hat
 //   battle  battle games, when the matchups start
 //   quiz    Who sings it?, just before the first song
-//   secrets-write  Santa's Secrets, when everyone starts writing
+//   secrets-write  Santa's Secrets, in the lobby, where everyone writes a secret
 //   secrets-guess  Santa's Secrets, when the guessing starts
 import { html, useState, useEffect } from './lib.js';
 import { store } from './api.js';
@@ -22,7 +22,7 @@ export const GUIDE_TITLE = {
 // Which guide fits where the party is now.
 export const guideFor = (view) =>
   view.game === 'quiz' ? 'quiz'
-  : view.game === 'secrets' ? (view.phase === 'lobby' || view.phase === 'write' ? 'secrets-write' : 'secrets-guess')
+  : view.game === 'secrets' ? (view.phase === 'lobby' ? 'secrets-write' : 'secrets-guess')
   : view.phase === 'battle' || view.phase === 'final' ? 'battle' : 'fill';
 
 // One line each: an emoji and a few words.
@@ -78,7 +78,7 @@ const crowns = (s) => ['🔍 Top Detective', s.favorite && '⭐ Best Secret', s.
 const SecretsWriteGuide = ({ s }) => html`<${Lines} lines=${[
   ['✍️', 'Write a secret nobody here knows'],
   ['🤫', 'Nobody will know it’s yours'],
-  ['🕵️', 'Then guess who wrote each one'],
+  ['🕵️', 'Then the host starts the guessing'],
   ['🎁', 'The big reveal comes at the end'],
   ['👑', crowns(s)],
 ]} />`;
