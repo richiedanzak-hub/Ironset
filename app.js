@@ -2597,6 +2597,7 @@ function Sheet({
     }
   }, title), /*#__PURE__*/React.createElement("button", {
     onClick: onClose,
+    "aria-label": "Close",
     style: {
       background: "none",
       border: "none",
@@ -4879,6 +4880,206 @@ function slotsFor(program, dateStr) {
   if (!program || !program.active || !program.days) return [];
   return program.days[dateStr] || [];
 }
+/* ---------------------------- TRAINING BY THE WEEK ----------------------------
+
+   A block fixes what you do AND when you do it. Mid-block the second half is
+   usually the part that breaks: a tendon is quiet on Monday, Thursday has an
+   hour instead of two, and a session written for Tuesday gets skipped rather
+   than moved. So the WEEK can be the unit instead of the day. The work is
+   fixed — these lifts, this often, every week — and which day each one lands on
+   is decided at the rack.
+
+   Nothing else changes. A movement pulled out of the week becomes an ordinary
+   slot on today's date, with the sets, reps and effort it would have had, and
+   every load still comes from the same estimator. */
+const TAGS = {
+  heavy: "Heavy",
+  volume: "Volume",
+  speed: "Speed"
+};
+const TAG_ORDER = ["heavy", "volume", "speed", ""];
+const poolLabel = e => e && e.tag && TAGS[e.tag] ? TAGS[e.tag] + " " + shortLift(e.ex).toLowerCase() : e ? e.ex : "";
+const weekOn = pr => !!(pr && pr.week && pr.week.on && (pr.week.pool || []).length);
+const poolOf = pr => pr && pr.week && pr.week.pool || [];
+/* What kind of work a slot is, read off the slot itself. A movement you write by
+   hand still counts toward the week, so switching to this way of training needs
+   no migration and leaves the block exactly as it was. */
+const tagOf = sl => sl.role !== "main" ? "" : sl.mode === "pct" && sl.val <= 72 ? "speed" : (sl.sets || 1) >= 3 && (sl.reps || 1) >= 5 ? "volume" : "heavy";
+const entryFor = (pool, sl) => (pool || []).find(e => e.id === sl.from) || (pool || []).find(e => e.ex === sl.ex && (e.tag || "") === tagOf(sl)) || null;
+const poolEntry = name => {
+  const sl = newSlot(name);
+  return {
+    id: uid(),
+    ex: name,
+    tag: sl.role === "main" ? "heavy" : "",
+    times: 1,
+    must: true,
+    metric: sl.metric,
+    role: sl.role,
+    sets: sl.sets,
+    reps: sl.reps,
+    mode: sl.mode,
+    val: sl.val,
+    bo: null,
+    note: ""
+  };
+};
+// A pool entry is a slot waiting for a day: it carries the whole prescription.
+const poolSlot = e => ({
+  ...newSlot(e.ex),
+  metric: e.metric || "reps",
+  role: e.role || "main",
+  sets: e.sets,
+  reps: e.reps,
+  mode: e.mode,
+  val: e.val,
+  bo: e.bo || null,
+  note: e.note || "",
+  rest: e.rest || undefined,
+  amrap: e.amrap || undefined,
+  from: e.id
+});
+
+/* Where the week stands: for each thing you owe it, how many times it has been
+   done, and whether it is already sitting on the day you are looking at. */
+function weekBoard(state, dateStr) {
+  const pr = state.program || {},
+    pool = poolOf(pr),
+    days = weekDates(dateStr);
+  const rows = pool.map(e => ({
+    e,
+    done: 0,
+    onToday: false,
+    on: [],
+    did: []
+  }));
+  const byId = {};
+  rows.forEach(r => {
+    byId[r.e.id] = r;
+  });
+  for (const d of days) {
+    const slots = (pr.days || {})[d] || [];
+    const logged = new Set(loggedOn(state, d).map(x => x.ex));
+    const tk = (state.ticks || {})[d] || {};
+    for (const sl of slots) {
+      const e = entryFor(pool, sl),
+        r = e && byId[e.id];
+      if (!r) continue;
+      r.on.push(d);
+      if (d === dateStr) r.onToday = true;
+      if (logged.has(sl.ex) || tk[sl.ex]) {
+        r.done++;
+        r.did.push(d);
+      }
+    }
+  }
+  for (const r of rows) r.left = Math.max(0, (r.e.times || 1) - r.done);
+  const must = rows.filter(r => r.e.must !== false);
+  const owed = must.reduce((a, r) => a + r.left, 0);
+  const asked = must.reduce((a, r) => a + (r.e.times || 1), 0);
+  // Sunday is the last day of the week here, so "days left" counts today in.
+  const endsIn = Math.max(0, daysBetween(dateStr, days[6]) + 1);
+  // Heavy work wants the back of the week free, so it is flagged once Friday comes.
+  const heavyLeft = must.filter(r => r.e.tag === "heavy" && r.left > 0).length;
+  const late = heavyLeft > 0 && endsIn <= 3;
+  return {
+    rows,
+    must,
+    owed,
+    asked,
+    done: asked - owed,
+    endsIn,
+    heavyLeft,
+    late,
+    days
+  };
+}
+
+/* THE RULES THAT DO NOT BEND. Being flexible about when is not the same as
+   being flexible about order: a week you shuffle still has to be one a body can
+   recover from. These do not block anything — the lifter is standing in the gym
+   and the app is not — they say what is wrong with the choice. */
+const clash = (a, b) => a.c === "squat" && a.t === "heavy" && b.c === "deadlift" && b.t === "heavy" || a.c === "deadlift" && a.t === "heavy" && b.c === "squat" && b.t === "heavy" || a.c === "bench" && b.c === "bench" && a.t !== b.t && TAG_ORDER.indexOf(a.t) < 2 && TAG_ORDER.indexOf(b.t) < 2;
+function weekWarnings(state, dateStr, entry) {
+  const pr = state.program || {},
+    pool = poolOf(pr),
+    out = [];
+  const at = d => ((pr.days || {})[d] || []).map(sl => entryFor(pool, sl)).filter(Boolean);
+  const me = {
+    c: liftClass(entry.ex),
+    t: entry.tag || ""
+  };
+  const today = at(dateStr);
+  const heavy = entry.tag === "heavy" && today.find(e => e.tag === "heavy");
+  if (heavy) out.push("One heavy lift a day. Today already has " + poolLabel(heavy).toLowerCase() + ".");
+  if (me.t && me.t !== "speed") {
+    const pair = today.find(e => e.tag && e.tag !== "speed" && (me.c === "squat" && liftClass(e.ex) === "bench" || me.c === "bench" && liftClass(e.ex) === "squat"));
+    if (pair) out.push("Squat and bench do not share a day. Today has " + poolLabel(pair).toLowerCase() + ".");
+  }
+  // Less than 48 hours is yesterday or today.
+  for (const d of [addDays(dateStr, -1), dateStr]) {
+    const hit = at(d).find(e => e.id !== entry.id && clash(me, {
+      c: liftClass(e.ex),
+      t: e.tag || ""
+    }));
+    if (hit) {
+      out.push(poolLabel(hit) + " was " + (d === dateStr ? "today" : "yesterday") + ". Leave 48 hours.");
+      break;
+    }
+  }
+  return out;
+}
+
+/* Turning a block into a week: every movement a week of it asks for, with the
+   prescription it was written with and how often it comes up. */
+function poolFromDays(days, from) {
+  const week = weekDates(from || todayStr());
+  let best = week,
+    most = -1;
+  // The richest week in the block, so a deload or a half-written week is not the
+  // one the whole thing gets built from.
+  const keys = Object.keys(days || {}).sort();
+  for (const k of keys) {
+    const w = weekDates(k),
+      n = w.reduce((a, d) => a + (days[d] || []).length, 0);
+    if (n > most) {
+      most = n;
+      best = w;
+    }
+  }
+  const out = [],
+    byKey = {};
+  for (const d of best) for (const sl of days[d] || []) {
+    const tag = tagOf(sl);
+    const key = sl.ex + "|" + tag;
+    if (byKey[key]) {
+      byKey[key].times++;
+      continue;
+    }
+    const e = {
+      id: uid(),
+      ex: sl.ex,
+      tag,
+      times: 1,
+      must: true,
+      metric: sl.metric || "reps",
+      role: sl.role || "main",
+      sets: sl.sets,
+      reps: sl.reps,
+      mode: sl.mode,
+      val: sl.val,
+      bo: sl.bo || null,
+      note: sl.note || "",
+      rest: sl.rest || undefined,
+      amrap: sl.amrap || undefined
+    };
+    byKey[key] = e;
+    out.push(e);
+  }
+  out.sort((a, b) => TAG_ORDER.indexOf(a.tag) - TAG_ORDER.indexOf(b.tag) || (a.role === b.role ? 0 : a.role === "main" ? -1 : 1) || a.ex.localeCompare(b.ex));
+  return out;
+}
+
 // Target effort in RPE terms, whatever language the slot was written in.
 // A superset is expressed as "paired with the movement above", not as a group id.
 // That is the only model that survives reordering: move a slot and the grouping
@@ -11152,6 +11353,7 @@ function TrainTab({
   const [editing, setEditing] = useState(false);
   const [monthOpen, setMonthOpen] = useState(false);
   const [blockOpen, setBlockOpen] = useState(false);
+  const [weekOpen, setWeekOpen] = useState(false);
   useEffect(() => {
     setEditing(false);
   }, [day]);
@@ -11170,6 +11372,8 @@ function TrainTab({
   const selDate = dayStart(day);
   // Week N of a block only means anything when there is a block.
   const weekNo = program ? weekNoFor(program, day) : 0;
+  // What this week still owes, when the lifter has chosen to train that way.
+  const board = useMemo(() => weekOn(program) ? weekBoard(state, day) : null, [program, state.exercises, state.ticks, day]);
   const thisWeek = weekDates(day);
   const weekCount = thisWeek.reduce((a, d) => a + (days[d] || []).length, 0);
   const isPast = day < todayStr();
@@ -11619,7 +11823,13 @@ function TrainTab({
     weekday: "long",
     month: "short",
     day: "numeric"
-  }), weekNo >= 1 ? ` · week ${weekNo}` : ""), mode === "train" ? /*#__PURE__*/React.createElement(DayTrainer, {
+  }), weekNo >= 1 ? ` · week ${weekNo}` : ""), board && mode === "train" ? /*#__PURE__*/React.createElement(WeekBoard, {
+    state: state,
+    board: board,
+    day: day,
+    onEdit: () => setWeekOpen(true),
+    onAdd: e => writeDay(day, slots.concat([poolSlot(e)]))
+  }) : null, mode === "train" ? /*#__PURE__*/React.createElement(DayTrainer, {
     state,
     setState,
     sel: selLift,
@@ -11806,7 +12016,17 @@ function TrainTab({
     existing: Object.keys(state.exercises),
     onPick: name => {
       if (!picking) return;
-      if (picking.mode === "swap") swapSlot(picking.id, name);else if (picking.mode === "bo") writeSlots(slots.map(x => x.id === picking.id ? {
+      if (picking.mode === "pool") {
+        setProgram(pr => ({
+          ...pr,
+          week: {
+            ...(pr.week || {}),
+            on: true,
+            pool: poolOf(pr).concat([poolEntry(name)])
+          }
+        }));
+        setWeekOpen(true);
+      } else if (picking.mode === "swap") swapSlot(picking.id, name);else if (picking.mode === "bo") writeSlots(slots.map(x => x.id === picking.id ? {
         ...x,
         bo: {
           ...x.bo,
@@ -11971,6 +12191,17 @@ function TrainTab({
       name: (nm || "").trim() || x.name
     } : x)),
     onDelete: id => setLibrary(l => l.filter(x => x.id !== id))
+  }), /*#__PURE__*/React.createElement(WeekSheet, {
+    open: weekOpen,
+    onClose: () => setWeekOpen(false),
+    program: program,
+    setProgram: setProgram,
+    onPick: () => {
+      setWeekOpen(false);
+      setPicking({
+        mode: "pool"
+      });
+    }
   }), /*#__PURE__*/React.createElement(BlockSheet, {
     open: blockOpen,
     onClose: () => setBlockOpen(false),
@@ -11991,6 +12222,10 @@ function TrainTab({
     onLibrary: () => {
       setBlockOpen(false);
       setLibOpen(true);
+    },
+    onWeek: () => {
+      setBlockOpen(false);
+      setWeekOpen(true);
     },
     onClone: () => {
       setBlockOpen(false);
@@ -12725,6 +12960,7 @@ function BlockSheet({
   onLibrary,
   onClone,
   onReset,
+  onWeek,
   weekLabel,
   hasWeek
 }) {
@@ -12897,7 +13133,434 @@ function BlockSheet({
       minHeight: 46
     },
     onClick: onCoach
-  }, "Build me a block"), link(`Choose from ${PROGRAMS.length} programmes`, onProgrammes), link(`Saved blocks${libraryCount ? ` · ${libraryCount}` : ""}`, onLibrary), hasWeek && link(`Copy ${weekLabel} into next week`, onClone), program && link("Reset…", onReset, C.faint));
+  }, "Build me a block"), link(weekOn(program) ? "Change what the week owes you" : "Train by the week…", onWeek, weekOn(program) ? C.red : undefined), link(`Choose from ${PROGRAMS.length} programmes`, onProgrammes), link(`Saved blocks${libraryCount ? ` · ${libraryCount}` : ""}`, onLibrary), hasWeek && link(`Copy ${weekLabel} into next week`, onClone), program && link("Reset…", onReset, C.faint));
+}
+
+/* THE WEEK, as a thing you owe rather than a thing you were given. What is done
+   carries its day, what is left carries a button that drops it onto today. */
+function WeekBoard({
+  state,
+  board,
+  day,
+  onAdd,
+  onEdit
+}) {
+  const pct = board.asked ? board.done / board.asked : 0;
+  const may = board.rows.filter(r => r.e.must === false && r.left > 0);
+  const done = board.must.filter(r => r.left === 0);
+  const nice = d => dayStart(d).toLocaleDateString(undefined, {
+    weekday: "short"
+  });
+  const row = r => {
+    const warn = r.left > 0 && !r.onToday ? weekWarnings(state, day, r.e) : [];
+    const hue = hueFor(r.e.ex, state);
+    return /*#__PURE__*/React.createElement("div", {
+      key: r.e.id,
+      style: {
+        borderTop: `1px solid ${C.line}`
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        alignItems: "center",
+        gap: 9,
+        padding: "9px 0",
+        minHeight: 38
+      }
+    }, /*#__PURE__*/React.createElement("span", {
+      style: {
+        width: 3,
+        height: 20,
+        borderRadius: 2,
+        flexShrink: 0,
+        background: r.left === 0 ? C.good : hue,
+        opacity: r.left === 0 ? 0.5 : 1
+      }
+    }), /*#__PURE__*/React.createElement("span", {
+      style: {
+        minWidth: 0,
+        flex: 1
+      }
+    }, /*#__PURE__*/React.createElement("span", {
+      style: {
+        display: "block",
+        fontWeight: r.left ? 700 : 600,
+        fontSize: 13,
+        color: r.left ? C.text : C.muted,
+        overflow: "hidden",
+        textOverflow: "ellipsis",
+        whiteSpace: "nowrap"
+      }
+    }, poolLabel(r.e)), (r.e.times || 1) > 1 && /*#__PURE__*/React.createElement("span", {
+      style: {
+        display: "block",
+        fontFamily: MONO,
+        fontSize: 10,
+        color: C.faint,
+        marginTop: 2
+      }
+    }, r.done, " of ", r.e.times, " this week")), r.left === 0 ? /*#__PURE__*/React.createElement("span", {
+      style: {
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 5,
+        flexShrink: 0
+      }
+    }, /*#__PURE__*/React.createElement(Check, {
+      size: 13,
+      style: {
+        color: C.good
+      }
+    }), /*#__PURE__*/React.createElement("span", {
+      style: {
+        fontFamily: MONO,
+        fontSize: 10.5,
+        color: C.good
+      }
+    }, r.did.length ? r.did.map(nice).join(", ") : "done")) : r.onToday ? /*#__PURE__*/React.createElement("span", {
+      style: {
+        fontFamily: MONO,
+        fontSize: 10.5,
+        color: hue,
+        flexShrink: 0,
+        letterSpacing: "0.04em"
+      }
+    }, "ON TODAY") : /*#__PURE__*/React.createElement(Btn, {
+      kind: "ghost",
+      style: {
+        minHeight: 32,
+        fontSize: 12,
+        padding: "6px 12px",
+        flexShrink: 0
+      },
+      onClick: () => onAdd(r.e)
+    }, /*#__PURE__*/React.createElement(Plus, {
+      size: 13
+    }), " Add")), warn.length > 0 && /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 11,
+        color: C.gold,
+        lineHeight: 1.45,
+        padding: "0 0 9px 12px"
+      }
+    }, warn[0]));
+  };
+  return /*#__PURE__*/React.createElement(Card, {
+    accent: board.owed ? C.red : C.good
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 10
+    }
+  }, /*#__PURE__*/React.createElement("span", {
+    style: {
+      ...label,
+      fontSize: 9.5
+    }
+  }, "This week"), /*#__PURE__*/React.createElement("button", {
+    onClick: onEdit,
+    style: {
+      background: "none",
+      border: "none",
+      color: C.faint,
+      fontWeight: 800,
+      fontSize: 11,
+      cursor: "pointer",
+      padding: 0
+    }
+  }, "Edit")), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      alignItems: "center",
+      gap: 10,
+      marginTop: 10
+    }
+  }, /*#__PURE__*/React.createElement("span", {
+    style: {
+      flex: 1,
+      minWidth: 0,
+      height: 4,
+      borderRadius: 2,
+      background: "rgba(255,255,255,0.08)",
+      overflow: "hidden"
+    }
+  }, /*#__PURE__*/React.createElement("span", {
+    style: {
+      display: "block",
+      height: "100%",
+      borderRadius: 2,
+      width: `${Math.max(pct > 0 ? 4 : 0, Math.round(pct * 100))}%`,
+      background: board.owed ? G.red : C.good,
+      transition: "width .35s ease"
+    }
+  })), /*#__PURE__*/React.createElement("span", {
+    style: {
+      fontFamily: MONO,
+      fontSize: 10.5,
+      fontWeight: 800,
+      flexShrink: 0,
+      color: board.owed ? C.muted : C.good
+    }
+  }, board.done, "/", board.asked, " \xB7 ", board.endsIn, "d left")), board.late && /*#__PURE__*/React.createElement(Callout, {
+    tone: "warn",
+    style: {
+      marginTop: 11
+    }
+  }, board.heavyLeft === 1 ? "One heavy lift is" : board.heavyLeft + " heavy lifts are", " still owed and there ", board.endsIn === 1 ? "is one day" : "are " + board.endsIn + " days", " left. Heavy work wants to be behind you by Thursday."), /*#__PURE__*/React.createElement("div", {
+    style: {
+      marginTop: 11
+    }
+  }, board.must.filter(r => r.left > 0).sort((a, b) => (a.onToday ? 1 : 0) - (b.onToday ? 1 : 0)).map(row)), done.length > 0 && /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      gap: 7,
+      alignItems: "flex-start",
+      marginTop: 12,
+      paddingTop: 11,
+      borderTop: `1px solid ${C.line}`
+    }
+  }, /*#__PURE__*/React.createElement(Check, {
+    size: 13,
+    style: {
+      color: C.good,
+      flexShrink: 0,
+      marginTop: 1
+    }
+  }), /*#__PURE__*/React.createElement("span", {
+    style: {
+      fontSize: 11.5,
+      color: C.muted,
+      lineHeight: 1.5,
+      minWidth: 0
+    }
+  }, done.map(r => poolLabel(r.e)).join(" · "))), !board.owed && /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 12.5,
+      color: C.good,
+      fontWeight: 600,
+      marginTop: 11
+    }
+  }, "The week is covered. Anything else today is a bonus."), may.length > 0 && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+    style: {
+      ...label,
+      fontSize: 9,
+      color: C.faint,
+      margin: "15px 0 8px"
+    }
+  }, "If you have time"), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      gap: 7,
+      flexWrap: "wrap"
+    }
+  }, may.map(r => /*#__PURE__*/React.createElement(Chip, {
+    key: r.e.id,
+    sm: true,
+    onClick: () => onAdd(r.e)
+  }, "+ ", poolLabel(r.e))))));
+}
+
+/* Setting the week up, and keeping it honest afterwards. */
+function WeekSheet({
+  open,
+  onClose,
+  program,
+  setProgram,
+  onPick
+}) {
+  if (!open) return null;
+  const pool = poolOf(program),
+    on = weekOn(program);
+  const setPool = fn => setProgram(pr => ({
+    ...pr,
+    week: {
+      ...(pr.week || {}),
+      on: true,
+      pool: fn(poolOf(pr))
+    }
+  }));
+  const patch = (id, p) => setPool(l => l.map(e => e.id === id ? {
+    ...e,
+    ...p
+  } : e));
+  const dayCount = Object.keys(program && program.days || {}).length;
+  const row = e => /*#__PURE__*/React.createElement("div", {
+    key: e.id,
+    style: {
+      display: "flex",
+      alignItems: "center",
+      gap: 9,
+      padding: "9px 0",
+      borderTop: `1px solid ${C.line}`
+    }
+  }, /*#__PURE__*/React.createElement("span", {
+    style: {
+      minWidth: 0,
+      flex: 1
+    }
+  }, /*#__PURE__*/React.createElement("span", {
+    style: {
+      display: "block",
+      fontWeight: 700,
+      fontSize: 13,
+      overflow: "hidden",
+      textOverflow: "ellipsis",
+      whiteSpace: "nowrap"
+    }
+  }, poolLabel(e)), /*#__PURE__*/React.createElement("span", {
+    style: {
+      display: "block",
+      fontFamily: MONO,
+      fontSize: 10.5,
+      color: C.faint,
+      marginTop: 2
+    }
+  }, slotSummary(e))), /*#__PURE__*/React.createElement(Stepper, {
+    compact: true,
+    value: e.times || 1,
+    min: 1,
+    max: 7,
+    onChange: v => patch(e.id, {
+      times: v
+    })
+  }), /*#__PURE__*/React.createElement("button", {
+    onClick: () => patch(e.id, {
+      must: e.must === false
+    }),
+    "aria-pressed": e.must !== false,
+    "aria-label": poolLabel(e) + (e.must === false ? ", optional" : ", every week"),
+    style: {
+      width: 34,
+      height: 32,
+      borderRadius: 9,
+      flexShrink: 0,
+      cursor: "pointer",
+      padding: 0,
+      display: "grid",
+      placeItems: "center",
+      WebkitTapHighlightColor: "transparent",
+      border: `1px solid ${e.must === false ? C.line : "transparent"}`,
+      background: e.must === false ? "rgba(255,255,255,0.03)" : tint(C.red, 0.22)
+    }
+  }, e.must === false ? /*#__PURE__*/React.createElement(Zap, {
+    size: 13,
+    style: {
+      color: C.faint
+    }
+  }) : /*#__PURE__*/React.createElement(Check, {
+    size: 14,
+    style: {
+      color: C.red
+    }
+  })), /*#__PURE__*/React.createElement("button", {
+    onClick: () => setPool(l => l.filter(x => x.id !== e.id)),
+    "aria-label": "Remove " + poolLabel(e),
+    style: {
+      background: "none",
+      border: "none",
+      color: C.faint,
+      cursor: "pointer",
+      padding: 4,
+      flexShrink: 0
+    }
+  }, /*#__PURE__*/React.createElement(X, {
+    size: 14
+  })));
+  return /*#__PURE__*/React.createElement(Sheet, {
+    open: open,
+    onClose: onClose,
+    title: "Train by the week"
+  }, !on ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 13,
+      color: C.muted,
+      lineHeight: 1.6,
+      marginBottom: 14
+    }
+  }, "A block says what you do and when. This keeps the what and lets you choose the when: a list of work the week owes you, and each day you pull from it by how you feel and how much time there is. Your sets, reps and effort do not change, and nothing moves off the calendar \u2014 a movement you pull lands on today like any other."), /*#__PURE__*/React.createElement(Btn, {
+    kind: "primary",
+    style: {
+      width: "100%",
+      minHeight: 46
+    },
+    disabled: !dayCount,
+    onClick: () => setProgram(pr => ({
+      ...pr,
+      week: {
+        on: true,
+        pool: poolFromDays(pr.days || {}, todayStr())
+      }
+    }))
+  }, "Build it from this block"), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 11.5,
+      color: C.faint,
+      lineHeight: 1.5,
+      margin: "9px 0 14px"
+    }
+  }, dayCount ? "Takes the fullest week of your block: every movement in it, how often it comes up, and the numbers it was written with. You can change all of it below." : "Nothing is planned yet, so there is nothing to read a week off. Start one empty and add movements."), /*#__PURE__*/React.createElement(Btn, {
+    kind: "ghost",
+    style: {
+      width: "100%"
+    },
+    onClick: () => setProgram(pr => ({
+      ...pr,
+      week: {
+        on: true,
+        pool: []
+      }
+    }))
+  }, "Start an empty week")) : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 12.5,
+      color: C.muted,
+      lineHeight: 1.55,
+      marginBottom: 6
+    }
+  }, "What the week owes you. The tick means every week, no way around it; the clock means only if there is time. The number is how many times."), pool.map(row), !pool.length && /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 13,
+      color: C.faint,
+      padding: "16px 0",
+      textAlign: "center"
+    }
+  }, "Nothing in the week yet."), /*#__PURE__*/React.createElement(Btn, {
+    kind: "solid",
+    style: {
+      width: "100%",
+      marginTop: 12
+    },
+    onClick: onPick
+  }, /*#__PURE__*/React.createElement(Plus, {
+    size: 15
+  }), " Add a movement"), /*#__PURE__*/React.createElement("button", {
+    onClick: () => setProgram(pr => ({
+      ...pr,
+      week: {
+        ...(pr.week || {}),
+        on: false
+      }
+    })),
+    style: {
+      background: "none",
+      border: "none",
+      color: C.faint,
+      fontWeight: 700,
+      fontSize: 11.5,
+      cursor: "pointer",
+      padding: "14px 0 0",
+      width: "100%"
+    }
+  }, "Back to fixed days"), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 11,
+      color: C.faint,
+      lineHeight: 1.5,
+      marginTop: 8
+    }
+  }, "Your week is kept, so you can turn it on again without building it twice.")));
 }
 
 /* ONE DAY, BEING TRAINED. The calendar above it owns which day that is; this
