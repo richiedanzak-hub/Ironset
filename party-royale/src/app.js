@@ -279,7 +279,7 @@ export function createApp({
       const room = getRoom(code);
 
       if (!action && method === 'GET') {
-        const host = room.players[room.hostId];
+        const host = room.players[room.ownerId] || room.players[room.hostId];
         return sendJson(res, 200, {
           code: room.code,
           phase: room.phase,
@@ -306,10 +306,22 @@ export function createApp({
         return sendJson(res, 200, { code: room.code, playerId: player.id, secret: player.secret, rejoined });
       }
 
-      // Lets a phone whose live stream was refused find out whether it's still in.
+      // Lets a phone check it's still in this party: when its live stream was
+      // refused, and for the "Back to your party" button on the home page.
       if (action === 'me' && method === 'GET') {
-        if (!game.authenticate(room, url.searchParams.get('p'), url.searchParams.get('s'))) throw new HttpError(403, 'Not in this party');
-        return sendJson(res, 200, { ok: true });
+        const me = game.authenticate(room, url.searchParams.get('p'), url.searchParams.get('s'));
+        if (!me) throw new HttpError(403, 'Not in this party');
+        return sendJson(res, 200, {
+          ok: true,
+          code: room.code,
+          game: room.game,
+          kind: room.settings.kind,
+          phase: room.phase,
+          players: room.order.length,
+          name: me.name,
+          avatar: me.avatar,
+          host: room.ownerId === me.id || room.hostId === me.id,
+        });
       }
 
       if (action === 'stream' && method === 'GET') {

@@ -53,11 +53,11 @@ function CrewSheet({ open, onClose }) {
         <${Avatar} p=${p} size=${44} off=${!p.online} crown=${p.host} />
         <div class="grow">
           <strong>${p.name}${p.id === view.me.id ? ' (you)' : ''}</strong>
-          <span>${[p.host && 'Host', p.online ? 'Here' : 'Away', view.phase === 'submit' && `${p.count} in the hat`, view.quiz && `${(view.quiz.scores.find((r) => r.id === p.id)?.points || 0).toLocaleString()} points`].filter(Boolean).join(' · ')}</span>
+          <span>${[p.host ? (p.id === view.ownerId || !view.ownerId ? 'Host' : 'Standing in as host') : p.id === view.ownerId && 'Party host', p.online ? 'Here' : 'Away', view.phase === 'submit' && `${p.count} in the hat`, view.quiz && `${(view.quiz.scores.find((r) => r.id === p.id)?.points || 0).toLocaleString()} points`].filter(Boolean).join(' · ')}</span>
         </div>
         ${host && p.id !== view.me.id
-          ? html`<button class="btn btn-quiet btn-sm" onClick=${() => promote(p)}>👑</button>
-              <button class="btn btn-danger btn-sm" onClick=${() => kick(p)}>Remove</button>`
+          ? html`<button class="btn btn-quiet btn-sm" onClick=${() => promote(p)} aria-label=${`Make ${p.name} the host`}>👑</button>
+              ${p.id === view.ownerId ? null : html`<button class="btn btn-danger btn-sm" onClick=${() => kick(p)}>Remove</button>`}`
           : null}
       </div>`,
     )}
@@ -104,6 +104,7 @@ function Party({ code, go }) {
 
   useEffect(() => {
     if (!sess) return;
+    session.set(code, sess); // (so "Back to your party" lists the latest first)
     return subscribe(code, sess, {
       onView: (v) => {
         offset.current = v.now - Date.now();
@@ -135,7 +136,12 @@ function Party({ code, go }) {
       window.scrollTo({ top: 0, behavior: 'smooth' });
       setSheet(null);
     }
-    if (prev.hostId !== view.hostId && view.me.host) toast("👑 You're the host now", 'good');
+    if (prev.hostId !== view.hostId) {
+      // Someone stands in while the party's host is away, and hands it back.
+      const owner = view.players.find((p) => p.id === view.ownerId);
+      if (view.me.host) toast(owner && owner.id !== view.me.id ? `👑 ${owner.name}'s away, so you're the host for now` : "👑 You're the host now", 'good', 4200);
+      else if (prev.hostId === view.me.id && owner && view.hostId === owner.id) toast(`👑 ${owner.name}'s back and hosting again`, 'info', 3000);
+    }
   }, [view]);
 
   // Returns null when a move is refused (after a toast saying why). With

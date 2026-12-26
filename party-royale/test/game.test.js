@@ -345,13 +345,68 @@ test('a player who leaves mid-vote does not block the round', () => {
   assert.equal(room.players[ids[2]], undefined);
 });
 
-test('the host role moves on if the host disappears', () => {
+test('the host steps away: someone stands in, and the host gets it back the moment they return', () => {
   const { room, ids } = party();
-  game.disconnect(room, ids[0], T0);
+  const [mom, dad, kid] = ids;
+  assert.equal(room.ownerId, mom, "it's Mom's party");
+  // Before the game starts, nothing is waiting on the host, so it takes a while.
+  game.disconnect(room, mom, T0);
   game.tick(room, T0 + game.PRESENCE_GRACE_MS + 1, rng);
-  assert.equal(room.hostId, ids[0]);
+  assert.equal(room.players[mom].online, false);
   game.tick(room, T0 + game.HOST_HANDOFF_MS + 1, rng);
-  assert.equal(room.hostId, ids[1]);
+  assert.equal(room.hostId, mom, 'not yet: the game has not started');
+  const t = T0 + game.LOBBY_HANDOFF_MS + 1;
+  game.tick(room, t, rng);
+  assert.equal(room.hostId, dad, 'Dad stands in');
+  assert.equal(room.ownerId, mom, "but it's still Mom's party");
+  const v = game.viewFor(room, dad, t);
+  assert.deepEqual([v.me.host, v.hostId, v.ownerId], [true, dad, mom]);
+
+  // Dad can run things meanwhile, but he can't remove Mom.
+  game.act(room, dad, { type: 'settings', settings: { maxPerPlayer: 3 } }, t);
+  assert.equal(room.settings.maxPerPlayer, 3);
+  assert.throws(() => game.act(room, dad, { type: 'kick', playerId: mom }, t, rng), /Mom's party/);
+  assert.ok(room.players[mom]);
+  // Passing it along doesn't change whose party it is.
+  game.act(room, dad, { type: 'makeHost', playerId: kid }, t);
+  assert.deepEqual([room.hostId, room.ownerId], [kid, mom]);
+
+  // Mom's phone wakes up: she's the host again, right away.
+  assert.equal(game.connect(room, mom, t + 1000), true);
+  assert.equal(room.hostId, mom);
+  assert.equal(game.viewFor(room, mom, t + 1000).me.host, true);
+  game.act(room, mom, { type: 'settings', settings: { maxPerPlayer: 4 } }, t + 1000);
+  assert.equal(room.settings.maxPerPlayer, 4, 'and can change the rules');
+});
+
+test('mid-game, someone stands in for an away host sooner, so the game keeps going', () => {
+  const { room, ids } = party();
+  const [mom, dad] = ids;
+  game.act(room, mom, { type: 'start' }, T0);
+  game.disconnect(room, mom, T0);
+  game.tick(room, T0 + game.HOST_HANDOFF_MS - 1000, rng);
+  assert.equal(room.hostId, mom, 'a quick look away is fine');
+  game.tick(room, T0 + game.HOST_HANDOFF_MS + 1, rng);
+  assert.equal(room.hostId, dad);
+  // Mom comes back on another phone (a fresh browser, same name): her seat,
+  // and the host role, are hers again.
+  const back = game.joinRoom(room, { name: 'mom' }, T0 + 200_000);
+  assert.deepEqual([back.rejoined, back.player.id, room.hostId], [true, mom, mom]);
+});
+
+test('the host can hand the party over on purpose, and that sticks', () => {
+  const { room, ids } = party();
+  const [mom, dad] = ids;
+  game.act(room, mom, { type: 'makeHost', playerId: dad }, T0);
+  assert.deepEqual([room.hostId, room.ownerId], [dad, dad]);
+  game.disconnect(room, mom, T0);
+  game.tick(room, T0 + 20_000, rng);
+  game.connect(room, mom, T0 + 30_000);
+  game.tick(room, T0 + 31_000, rng);
+  assert.equal(room.hostId, dad, 'Mom coming and going changes nothing now');
+  // And if the host leaves, it's the next person's party.
+  game.act(room, dad, { type: 'leave' }, T0 + 40_000, rng);
+  assert.deepEqual([room.hostId, room.ownerId], [mom, mom]);
 });
 
 test('kicking a player during submissions removes their picks', () => {

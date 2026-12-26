@@ -23,6 +23,38 @@ function Wordmark() {
   </div>`;
 }
 
+// Parties this phone is still in, with a button straight back in (no code
+// needed), for when the browser was closed or the phone restarted.
+const PARTY_NAMES = { secrets: ['🎄', "Santa's Secrets"], quiz: ['🎤', 'Who sings it?'], movie: ['🎬', 'Movie night'], battle: ['🎧', 'Music battle'] };
+function BackToParty({ go }) {
+  const [live, setLive] = useState([]);
+  useEffect(() => {
+    let stop = false;
+    const saved = session.all().slice(0, 4);
+    Promise.all(saved.map((s) => request(`/api/rooms/${s.code}/me?p=${encodeURIComponent(s.playerId)}&s=${encodeURIComponent(s.secret)}`).catch((err) => {
+      // Over, or not in it any more: forget it.
+      if (err.status === 404 || err.status === 403) session.clear(s.code);
+      return null;
+    }))).then((list) => !stop && setLive(list.filter((p) => p?.ok)));
+    return () => (stop = true);
+  }, []);
+  if (!live.length) return null;
+  return html`<div class="stack back-list">
+    ${live.map((p) => {
+      const [emoji, title] = PARTY_NAMES[p.game === 'battle' && p.kind === 'movie' ? 'movie' : p.game] || PARTY_NAMES.battle;
+      return html`<button class="card card-glow back-card" key=${p.code} onClick=${() => (sfx.pop(), go(`/j/${p.code}`))}>
+        <span class="back-emoji" aria-hidden="true">${emoji}</span>
+        <span class="grow">
+          <span class="eyebrow">You're still in a party</span>
+          <strong>${title} · ${p.code}</strong>
+          <span>${p.host ? '👑 You’re the host · ' : ''}${p.players} ${p.players === 1 ? 'person' : 'people'}</span>
+        </span>
+        <span class="back-go">Back in →</span>
+      </button>`;
+    })}
+  </div>`;
+}
+
 const MODES = {
   movie: { title: 'Host a movie night', button: '🎬 Movie night', sub: 'Pick what to watch together' },
   song: { title: 'Host a music battle', button: '🎧 Music battle', sub: 'Songs, albums or artists' },
@@ -62,6 +94,7 @@ export function Home({ go }) {
 
   return html`<main class="app no-dock">
     <${Wordmark} />
+    <${BackToParty} go=${go} />
     <div class="stack" style=${{ marginTop: '26px' }}>
       <p class="share-label center">Host a party</p>
       <div class="mode-pick">
@@ -167,6 +200,7 @@ export function JoinScreen({ code, go, onJoined }) {
     </div>
     <div class="section">
       <${ProfileForm} value=${form} onChange=${setForm} onSubmit=${join} festive=${xmas} />
+      <p class="small muted center" style=${{ marginTop: '14px' }}>Been in this party before (even as the host)? Use the same name to get your spot back.</p>
     </div>
     <div class="dock">
       <button class="btn btn-hot btn-block btn-xl" disabled=${busy} onClick=${join}>${busy ? 'Joining…' : 'Join the party 🎉'}</button>

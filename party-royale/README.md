@@ -28,6 +28,10 @@ Most points has the best taste 🏆. The **🗂️ The bracket** and **🏅 Stan
 
 Everyone plays on their own phone. The host sends a link (or shows a QR code), and people join by typing their name. There are no accounts or app downloads.
 
+**Getting back in.** Phones remember the parties they're in. Close the tab, lock the phone or restart it, and you can get back in: open the link again, or go to the home page and tap **Back in →**. You come back as yourself, with your picks, secret and points. On a different phone or browser, join with the same name to get your spot back.
+
+**When the host steps away.** The game doesn't stall. A phone with its screen off shows as away after 15 seconds, and nobody waits on it. If the host is away for a minute mid-game (3 minutes before it starts), the next person stands in as host so the game keeps going. The moment the host is back, they're the host again, with the house rules and every host button. Someone standing in can't remove the host. Handing the host role to someone on purpose (👑 in the players list) sticks.
+
 **How to play, built in.** Each part of a game opens with a short guide on every phone: a few one-line steps (a 10-second read) covering what to do, tonight's theme, how scoring works and how to win, written for the house rules the host picked. Battles show one while everyone fills the hat and another when the battle starts; Who sings it? shows one just before the first song, which starts once every guest taps "I'm ready" (or when the host starts it); Santa's Secrets shows one in the lobby, for writing, and one when the guessing starts. Any guide can be opened again from ❓ How to play.
 
 ## 🎤 Who sings it?

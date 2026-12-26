@@ -1150,6 +1150,17 @@ details.fold[open] summary .chev { transform: rotate(90deg); }
 .past-card .chev { flex: none; font-size: 1.4rem; color: var(--dim); }
 .past-when { text-align: center; font-size: 0.8rem; font-weight: 800; color: var(--dim); margin: 4px 0 -6px; }
 
+/* ---------------------------------------------------------------- back to your party */
+
+.back-list { margin-top: 18px; }
+.back-card { display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px; color: var(--text); text-align: left; font: inherit; cursor: pointer; }
+.back-card:active { transform: scale(0.98); }
+.back-card .back-emoji { flex: none; font-size: 2rem; line-height: 1; }
+.back-card .grow { display: flex; flex-direction: column; gap: 2px; }
+.back-card strong { font: 700 1.1rem var(--font-display); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.back-card .grow > span:last-child { font-size: 0.85rem; font-weight: 700; color: var(--muted); }
+.back-card .back-go { flex: none; padding: 9px 12px; border-radius: 999px; background: var(--grad-hot); color: #fff; font-weight: 900; font-size: 0.85rem; white-space: nowrap; }
+
 /* ---------------------------------------------------------------- off-theme picks */
 
 .suggest-item.off-theme { opacity: 1; }

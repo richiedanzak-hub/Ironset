@@ -43,8 +43,20 @@ export const store = {
 
 export const session = {
   get: (code) => store.get(`rr:party:${code}`),
-  set: (code, s) => store.set(`rr:party:${code}`, s),
+  set: (code, s) => store.set(`rr:party:${code}`, { ...s, savedAt: Date.now() }),
   clear: (code) => store.del(`rr:party:${code}`),
+  // Every party this phone is in, most recently opened first.
+  all() {
+    const out = [];
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const m = (localStorage.key(i) || '').match(/^rr:party:([A-Z]{4})$/);
+        const s = m && store.get(m[0]);
+        if (s?.playerId && s?.secret) out.push({ ...s, code: m[1] });
+      }
+    } catch {}
+    return out.sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
+  },
 };
 
 export const profile = {
@@ -74,9 +86,10 @@ export function sendAction(code, s, action) {
   return request(`/api/rooms/${code}/act`, { p: s.playerId, s: s.secret, action });
 }
 
-// Keep a live stream open. The browser reconnects EventSource on its own; on
-// top of that we reconnect when a phone wakes up or the stream goes quiet
-// (the server pings every 20s), and ask the server why if it refuses us.
+// Keep a live stream open while the page is on screen. The browser reconnects
+// EventSource on its own; on top of that we reconnect when a phone wakes up or
+// the stream goes quiet (the server pings every 20s), and ask the server why
+// if it refuses us.
 export function subscribe(code, s, { onView, onGone, onStatus }) {
   const query = `p=${encodeURIComponent(s.playerId)}&s=${encodeURIComponent(s.secret)}`;
   let es = null;
@@ -95,7 +108,7 @@ export function subscribe(code, s, { onView, onGone, onStatus }) {
     if (stopped) return;
     try {
       await request(`/api/rooms/${code}/me?${query}`);
-      open();
+      if (document.visibilityState !== 'hidden') open(); // (else when it's back on screen)
     } catch (err) {
       if (err.status === 404) stop('ended');
       else if (err.status === 403) stop('removed');
@@ -139,6 +152,17 @@ export function subscribe(code, s, { onView, onGone, onStatus }) {
     if (stopped || document.visibilityState !== 'visible') return;
     if (!es || es.readyState === EventSource.CLOSED || Date.now() - lastHeard > 25_000) open();
   };
+  // A phone that's put away (screen off, another app, the tab closed) lets go
+  // of the stream right away, so everyone else sees it as away and nothing
+  // waits on it (a locked phone can otherwise look connected for ages). It
+  // picks up again the moment it's back.
+  const sleep = () => {
+    if (stopped) return;
+    clearTimeout(retry);
+    es?.close();
+    es = null;
+  };
+  const onVisibility = () => (document.visibilityState === 'hidden' ? sleep() : wake());
   const watchdog = setInterval(() => {
     if (!stopped && document.visibilityState === 'visible' && Date.now() - lastHeard > 50_000) {
       onStatus('reconnecting');
@@ -146,16 +170,18 @@ export function subscribe(code, s, { onView, onGone, onStatus }) {
     }
   }, 10_000);
 
-  document.addEventListener('visibilitychange', wake);
+  document.addEventListener('visibilitychange', onVisibility);
   window.addEventListener('online', wake);
   window.addEventListener('pageshow', wake);
+  window.addEventListener('pagehide', sleep);
   open();
 
   return () => {
     stop();
     clearInterval(watchdog);
-    document.removeEventListener('visibilitychange', wake);
+    document.removeEventListener('visibilitychange', onVisibility);
     window.removeEventListener('online', wake);
     window.removeEventListener('pageshow', wake);
+    window.removeEventListener('pagehide', sleep);
   };
 }

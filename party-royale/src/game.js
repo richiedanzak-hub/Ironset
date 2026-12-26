@@ -28,7 +28,8 @@ import { SECRETS_DEFAULTS, cleanSecretsSettings, forgetSecretsPlayer, secretsAct
 
 export const LIMITS = { players: 30, entries: 400, name: 20, title: 150 };
 export const PRESENCE_GRACE_MS = 15_000;   // a dropped phone counts as "here" this long
-export const HOST_HANDOFF_MS = 90_000;     // host offline this long -> someone else hosts
+export const HOST_HANDOFF_MS = 60_000;     // host offline this long mid-game -> someone stands in
+export const LOBBY_HANDOFF_MS = 180_000;   // ...and before the game starts (the host starts it)
 
 export const DEFAULT_SETTINGS = Object.freeze({
   minPerPlayer: 1,     // must add at least this many before "I'm done"
@@ -253,7 +254,8 @@ export function createRoom(code, now, init = {}) {
     createdAt: now,
     updatedAt: now,
     v: 0,
-    hostId: null,
+    hostId: null,    // who's hosting right now
+    ownerId: null,   // whose party it is: they get the host role back whenever they're here
     settings:
       game === 'quiz' ? cleanQuizSettings(QUIZ_DEFAULTS, init)
       : game === 'secrets' ? cleanSecretsSettings(SECRETS_DEFAULTS, init)
@@ -286,6 +288,7 @@ export function joinRoom(room, input, now) {
     same.avatar = avatar;
     same.lastSeen = now;
     same.online = true;
+    reclaimHost(room);
     bump(room, now);
     return { player: same, rejoined: true };
   }
@@ -305,8 +308,18 @@ export function joinRoom(room, input, now) {
   room.players[player.id] = player;
   room.order.push(player.id);
   if (!room.hostId) room.hostId = player.id;
+  if (!room.players[room.ownerId]) room.ownerId = room.hostId;
   bump(room, now);
   return { player, rejoined: false };
+}
+
+// Whoever made the party (or was handed it on purpose) gets the host role back
+// the moment they're here again, from someone who stood in while they were away.
+function reclaimHost(room) {
+  const owner = room.players[room.ownerId];
+  if (!owner?.online || room.hostId === owner.id) return false;
+  room.hostId = owner.id;
+  return true;
 }
 
 export function authenticate(room, pid, secret) {
@@ -321,6 +334,7 @@ export function connect(room, pid, now) {
   p.lastSeen = now;
   if (p.online) return false;
   p.online = true;
+  reclaimHost(room);
   bump(room, now);
   return true;
 }
@@ -354,6 +368,8 @@ function removePlayer(room, pid, now, rng) {
     const next = activePlayers(room)[0] || playerList(room)[0];
     room.hostId = next ? next.id : null;
   }
+  // The party's host left: it's the new host's party now.
+  if (!room.players[room.ownerId]) room.ownerId = room.hostId;
   settle(room, now, rng);
 }
 
@@ -622,8 +638,13 @@ export function tick(room, now, rng = Math.random) {
       changed = true;
     }
   }
+  if (reclaimHost(room)) changed = true;
+  // The host's phone has been off a while: the next person here stands in so
+  // the game doesn't stall (and hands it back when the host is back). Before
+  // the game starts, there's nothing to stall, so that waits longer.
   const host = room.players[room.hostId];
-  if (!host || (!host.online && now - host.lastSeen > HOST_HANDOFF_MS)) {
+  const wait = room.phase === 'lobby' ? LOBBY_HANDOFF_MS : HOST_HANDOFF_MS;
+  if (!host || (!host.online && now - host.lastSeen > wait)) {
     const next = activePlayers(room).find((p) => p.id !== room.hostId);
     if (next) {
       room.hostId = next.id;
@@ -803,6 +824,8 @@ export function act(room, pid, action, now, rng = Math.random) {
       requireHost(room, pid);
       if (action.playerId === pid) throw new GameError('Use "Leave party" to leave');
       if (!room.players[action.playerId]) throw new GameError('That player already left');
+      // Standing in for the host doesn't mean you can remove them.
+      if (action.playerId === room.ownerId) throw new GameError(`It's ${room.players[action.playerId].name}'s party, so they can't be removed`, 403);
       removePlayer(room, action.playerId, now, rng);
       out = { removed: action.playerId };
       break;
@@ -812,6 +835,9 @@ export function act(room, pid, action, now, rng = Math.random) {
       requireHost(room, pid);
       if (!room.players[action.playerId]) throw new GameError('That player already left');
       room.hostId = action.playerId;
+      // The host handing it over on purpose: it's theirs now. (Someone
+      // standing in can pass it along, but the host still gets it back.)
+      if (pid === room.ownerId) room.ownerId = action.playerId;
       break;
     }
 
@@ -947,6 +973,7 @@ export function viewFor(room, pid, now) {
     now,
     phase: room.phase,
     hostId: room.hostId,
+    ownerId: room.ownerId,
     me: me ? { id: me.id, host: room.hostId === me.id } : null,
     settings: s,
     players: playerList(room).map((p) => ({
