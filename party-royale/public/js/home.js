@@ -45,9 +45,9 @@ function BackToParty({ go }) {
       return html`<button class="card card-glow back-card" key=${p.code} onClick=${() => (sfx.pop(), go(`/j/${p.code}`))}>
         <span class="back-emoji" aria-hidden="true">${emoji}</span>
         <span class="grow">
-          <span class="eyebrow">You're still in a party</span>
-          <strong>${title} · ${p.code}</strong>
-          <span>${p.host ? '👑 You’re the host · ' : ''}${p.players} ${p.players === 1 ? 'person' : 'people'}</span>
+          <span class="eyebrow">Still in a party</span>
+          <strong>${title}</strong>
+          <span>${p.host ? '👑 You’re the host · ' : ''}${p.players} ${p.players === 1 ? 'person' : 'people'} · ${p.code}</span>
         </span>
         <span class="back-go">Back in →</span>
       </button>`;
