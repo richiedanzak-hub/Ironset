@@ -4892,26 +4892,19 @@ function slotsFor(program, dateStr) {
    Nothing else changes. A movement pulled out of the week becomes an ordinary
    slot on today's date, with the sets, reps and effort it would have had, and
    every load still comes from the same estimator. */
-const TAGS = {
-  heavy: "Heavy",
-  volume: "Volume",
-  speed: "Speed"
-};
-const TAG_ORDER = ["heavy", "volume", "speed", ""];
-const poolLabel = e => e && e.tag && TAGS[e.tag] ? TAGS[e.tag] + " " + shortLift(e.ex).toLowerCase() : e ? e.ex : "";
-const weekOn = pr => !!(pr && pr.week && pr.week.on && (pr.week.pool || []).length);
+const weekOn = pr => !!(pr && pr.week && pr.week.on);
 const poolOf = pr => pr && pr.week && pr.week.pool || [];
-/* What kind of work a slot is, read off the slot itself. A movement you write by
-   hand still counts toward the week, so switching to this way of training needs
-   no migration and leaves the block exactly as it was. */
-const tagOf = sl => sl.role !== "main" ? "" : sl.mode === "pct" && sl.val <= 72 ? "speed" : (sl.sets || 1) >= 3 && (sl.reps || 1) >= 5 ? "volume" : "heavy";
-const entryFor = (pool, sl) => (pool || []).find(e => e.id === sl.from) || (pool || []).find(e => e.ex === sl.ex && (e.tag || "") === tagOf(sl)) || null;
+/* What a piece of work IS, which is its lift and the numbers against it. Two
+   entries for the same lift are told apart by their prescription, so "squat,
+   3x2 @ RPE 8.5" and "squat, 5x2 @ 60%" are two things without either of them
+   needing a name for what kind of day it belongs to. */
+const rxKey = x => [x.ex, x.metric || "reps", x.sets, x.reps, x.mode, x.val].join("|");
+const entryFor = (pool, sl) => (pool || []).find(e => e.id === sl.from) || (pool || []).find(e => rxKey(e) === rxKey(sl)) || null;
 const poolEntry = name => {
   const sl = newSlot(name);
   return {
     id: uid(),
     ex: name,
-    tag: sl.role === "main" ? "heavy" : "",
     times: 1,
     must: true,
     metric: sl.metric,
@@ -4979,9 +4972,6 @@ function weekBoard(state, dateStr) {
   const asked = must.reduce((a, r) => a + (r.e.times || 1), 0);
   // Sunday is the last day of the week here, so "days left" counts today in.
   const endsIn = Math.max(0, daysBetween(dateStr, days[6]) + 1);
-  // Heavy work wants the back of the week free, so it is flagged once Friday comes.
-  const heavyLeft = must.filter(r => r.e.tag === "heavy" && r.left > 0).length;
-  const late = heavyLeft > 0 && endsIn <= 3;
   return {
     rows,
     must,
@@ -4989,57 +4979,18 @@ function weekBoard(state, dateStr) {
     asked,
     done: asked - owed,
     endsIn,
-    heavyLeft,
-    late,
     days
   };
 }
 
-/* THE RULES THAT DO NOT BEND. Being flexible about when is not the same as
-   being flexible about order: a week you shuffle still has to be one a body can
-   recover from. These do not block anything — the lifter is standing in the gym
-   and the app is not — they say what is wrong with the choice. */
-const clash = (a, b) => a.c === "squat" && a.t === "heavy" && b.c === "deadlift" && b.t === "heavy" || a.c === "deadlift" && a.t === "heavy" && b.c === "squat" && b.t === "heavy" || a.c === "bench" && b.c === "bench" && a.t !== b.t && TAG_ORDER.indexOf(a.t) < 2 && TAG_ORDER.indexOf(b.t) < 2;
-function weekWarnings(state, dateStr, entry) {
-  const pr = state.program || {},
-    pool = poolOf(pr),
-    out = [];
-  const at = d => ((pr.days || {})[d] || []).map(sl => entryFor(pool, sl)).filter(Boolean);
-  const me = {
-    c: liftClass(entry.ex),
-    t: entry.tag || ""
-  };
-  const today = at(dateStr);
-  const heavy = entry.tag === "heavy" && today.find(e => e.tag === "heavy");
-  if (heavy) out.push("One heavy lift a day. Today already has " + poolLabel(heavy).toLowerCase() + ".");
-  if (me.t && me.t !== "speed") {
-    const pair = today.find(e => e.tag && e.tag !== "speed" && (me.c === "squat" && liftClass(e.ex) === "bench" || me.c === "bench" && liftClass(e.ex) === "squat"));
-    if (pair) out.push("Squat and bench do not share a day. Today has " + poolLabel(pair).toLowerCase() + ".");
-  }
-  // Less than 48 hours is yesterday or today.
-  for (const d of [addDays(dateStr, -1), dateStr]) {
-    const hit = at(d).find(e => e.id !== entry.id && clash(me, {
-      c: liftClass(e.ex),
-      t: e.tag || ""
-    }));
-    if (hit) {
-      out.push(poolLabel(hit) + " was " + (d === dateStr ? "today" : "yesterday") + ". Leave 48 hours.");
-      break;
-    }
-  }
-  return out;
-}
-
-/* Turning a block into a week: every movement a week of it asks for, with the
-   prescription it was written with and how often it comes up. */
-function poolFromDays(days, from) {
-  const week = weekDates(from || todayStr());
-  let best = week,
+/* Turning a block into a week: every distinct piece of work a week of it asks
+   for, with the numbers it was written with and how often it comes up. */
+function poolFromDays(days) {
+  let best = weekDates(todayStr()),
     most = -1;
   // The richest week in the block, so a deload or a half-written week is not the
   // one the whole thing gets built from.
-  const keys = Object.keys(days || {}).sort();
-  for (const k of keys) {
+  for (const k of Object.keys(days || {}).sort()) {
     const w = weekDates(k),
       n = w.reduce((a, d) => a + (days[d] || []).length, 0);
     if (n > most) {
@@ -5050,8 +5001,7 @@ function poolFromDays(days, from) {
   const out = [],
     byKey = {};
   for (const d of best) for (const sl of days[d] || []) {
-    const tag = tagOf(sl);
-    const key = sl.ex + "|" + tag;
+    const key = rxKey(sl);
     if (byKey[key]) {
       byKey[key].times++;
       continue;
@@ -5059,7 +5009,6 @@ function poolFromDays(days, from) {
     const e = {
       id: uid(),
       ex: sl.ex,
-      tag,
       times: 1,
       must: true,
       metric: sl.metric || "reps",
@@ -5076,7 +5025,28 @@ function poolFromDays(days, from) {
     byKey[key] = e;
     out.push(e);
   }
-  out.sort((a, b) => TAG_ORDER.indexOf(a.tag) - TAG_ORDER.indexOf(b.tag) || (a.role === b.role ? 0 : a.role === "main" ? -1 : 1) || a.ex.localeCompare(b.ex));
+  // Main work first, then the rest, each in the order the week met it.
+  return out.filter(e => e.role === "main").concat(out.filter(e => e.role !== "main"));
+}
+
+/* Switching the week on empties the days ahead — nothing should sit on a day
+   unless it was put there — and keeps them, so going back to fixed days does
+   not mean rebuilding the block. */
+function parkDays(days, from) {
+  const keep = {},
+    parked = {};
+  for (const k of Object.keys(days || {})) (k < from ? keep : parked)[k] = days[k];
+  return {
+    days: keep,
+    parked
+  };
+}
+function unparkDays(days, parked) {
+  const out = {
+    ...(days || {})
+  };
+  // Only where the day is still empty: work pulled since then is not overwritten.
+  for (const k of Object.keys(parked || {})) if (!(out[k] || []).length) out[k] = parked[k];
   return out;
 }
 
@@ -11826,7 +11796,6 @@ function TrainTab({
   }), weekNo >= 1 ? ` · week ${weekNo}` : ""), board && mode === "train" ? /*#__PURE__*/React.createElement(WeekBoard, {
     state: state,
     board: board,
-    day: day,
     onEdit: () => setWeekOpen(true),
     onAdd: e => writeDay(day, slots.concat([poolSlot(e)]))
   }) : null, mode === "train" ? /*#__PURE__*/React.createElement(DayTrainer, {
@@ -11846,6 +11815,7 @@ function TrainTab({
     meetDays,
     meetName,
     logDate: day,
+    quiet: !!board,
     saveClip,
     dropClip
   }) : /*#__PURE__*/React.createElement(React.Fragment, null, did.length > 0 && /*#__PURE__*/React.createElement(Card, {
@@ -12195,13 +12165,43 @@ function TrainTab({
     open: weekOpen,
     onClose: () => setWeekOpen(false),
     program: program,
-    setProgram: setProgram,
+    setPool: fn => setProgram(pr => ({
+      ...pr,
+      week: {
+        ...(pr.week || {}),
+        on: true,
+        pool: fn(poolOf(pr))
+      }
+    })),
     onPick: () => {
       setWeekOpen(false);
       setPicking({
         mode: "pool"
       });
     }
+    /* Switching on empties the days ahead and keeps them: nothing sits on a
+       day unless it was put there, and nothing is thrown away either. */,
+    onOn: fromBlock => setProgram(pr => {
+      const split = parkDays(pr.days || {}, todayStr());
+      return {
+        ...pr,
+        days: split.days,
+        week: {
+          on: true,
+          parked: split.parked,
+          pool: fromBlock ? poolFromDays(pr.days || {}) : poolOf(pr)
+        }
+      };
+    }),
+    onOff: () => setProgram(pr => ({
+      ...pr,
+      days: unparkDays(pr.days || {}, (pr.week || {}).parked),
+      week: {
+        ...(pr.week || {}),
+        on: false,
+        parked: null
+      }
+    }))
   }), /*#__PURE__*/React.createElement(BlockSheet, {
     open: blockOpen,
     onClose: () => setBlockOpen(false),
@@ -13136,12 +13136,12 @@ function BlockSheet({
   }, "Build me a block"), link(weekOn(program) ? "Change what the week owes you" : "Train by the week…", onWeek, weekOn(program) ? C.red : undefined), link(`Choose from ${PROGRAMS.length} programmes`, onProgrammes), link(`Saved blocks${libraryCount ? ` · ${libraryCount}` : ""}`, onLibrary), hasWeek && link(`Copy ${weekLabel} into next week`, onClone), program && link("Reset…", onReset, C.faint));
 }
 
-/* THE WEEK, as a thing you owe rather than a thing you were given. What is done
-   carries its day, what is left carries a button that drops it onto today. */
+/* THE WEEK, as a list of things you owe rather than a plan you were handed.
+   Each one is its lift and its numbers: nothing is called a heavy day or a
+   speed day, because 3x2 @ RPE 8.5 and 5x2 @ 60% already say which is which. */
 function WeekBoard({
   state,
   board,
-  day,
   onAdd,
   onEdit
 }) {
@@ -13152,29 +13152,24 @@ function WeekBoard({
     weekday: "short"
   });
   const row = r => {
-    const warn = r.left > 0 && !r.onToday ? weekWarnings(state, day, r.e) : [];
     const hue = hueFor(r.e.ex, state);
     return /*#__PURE__*/React.createElement("div", {
       key: r.e.id,
-      style: {
-        borderTop: `1px solid ${C.line}`
-      }
-    }, /*#__PURE__*/React.createElement("div", {
       style: {
         display: "flex",
         alignItems: "center",
         gap: 9,
         padding: "9px 0",
-        minHeight: 38
+        minHeight: 40,
+        borderTop: `1px solid ${C.line}`
       }
     }, /*#__PURE__*/React.createElement("span", {
       style: {
         width: 3,
-        height: 20,
+        height: 24,
         borderRadius: 2,
         flexShrink: 0,
-        background: r.left === 0 ? C.good : hue,
-        opacity: r.left === 0 ? 0.5 : 1
+        background: hue
       }
     }), /*#__PURE__*/React.createElement("span", {
       style: {
@@ -13184,40 +13179,21 @@ function WeekBoard({
     }, /*#__PURE__*/React.createElement("span", {
       style: {
         display: "block",
-        fontWeight: r.left ? 700 : 600,
+        fontWeight: 700,
         fontSize: 13,
-        color: r.left ? C.text : C.muted,
         overflow: "hidden",
         textOverflow: "ellipsis",
         whiteSpace: "nowrap"
       }
-    }, poolLabel(r.e)), (r.e.times || 1) > 1 && /*#__PURE__*/React.createElement("span", {
+    }, r.e.ex), /*#__PURE__*/React.createElement("span", {
       style: {
         display: "block",
         fontFamily: MONO,
-        fontSize: 10,
-        color: C.faint,
+        fontSize: 10.5,
+        color: C.muted,
         marginTop: 2
       }
-    }, r.done, " of ", r.e.times, " this week")), r.left === 0 ? /*#__PURE__*/React.createElement("span", {
-      style: {
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 5,
-        flexShrink: 0
-      }
-    }, /*#__PURE__*/React.createElement(Check, {
-      size: 13,
-      style: {
-        color: C.good
-      }
-    }), /*#__PURE__*/React.createElement("span", {
-      style: {
-        fontFamily: MONO,
-        fontSize: 10.5,
-        color: C.good
-      }
-    }, r.did.length ? r.did.map(nice).join(", ") : "done")) : r.onToday ? /*#__PURE__*/React.createElement("span", {
+    }, slotSummary(r.e, state), (r.e.times || 1) > 1 ? ` · ${r.done} of ${r.e.times}` : "")), r.onToday ? /*#__PURE__*/React.createElement("span", {
       style: {
         fontFamily: MONO,
         fontSize: 10.5,
@@ -13225,7 +13201,7 @@ function WeekBoard({
         flexShrink: 0,
         letterSpacing: "0.04em"
       }
-    }, "ON TODAY") : /*#__PURE__*/React.createElement(Btn, {
+    }, "ADDED") : /*#__PURE__*/React.createElement(Btn, {
       kind: "ghost",
       style: {
         minHeight: 32,
@@ -13236,14 +13212,7 @@ function WeekBoard({
       onClick: () => onAdd(r.e)
     }, /*#__PURE__*/React.createElement(Plus, {
       size: 13
-    }), " Add")), warn.length > 0 && /*#__PURE__*/React.createElement("div", {
-      style: {
-        fontSize: 11,
-        color: C.gold,
-        lineHeight: 1.45,
-        padding: "0 0 9px 12px"
-      }
-    }, warn[0]));
+    }), " Add"));
   };
   return /*#__PURE__*/React.createElement(Card, {
     accent: board.owed ? C.red : C.good
@@ -13303,12 +13272,7 @@ function WeekBoard({
       flexShrink: 0,
       color: board.owed ? C.muted : C.good
     }
-  }, board.done, "/", board.asked, " \xB7 ", board.endsIn, "d left")), board.late && /*#__PURE__*/React.createElement(Callout, {
-    tone: "warn",
-    style: {
-      marginTop: 11
-    }
-  }, board.heavyLeft === 1 ? "One heavy lift is" : board.heavyLeft + " heavy lifts are", " still owed and there ", board.endsIn === 1 ? "is one day" : "are " + board.endsIn + " days", " left. Heavy work wants to be behind you by Thursday."), /*#__PURE__*/React.createElement("div", {
+  }, board.done, "/", board.asked, " \xB7 ", board.endsIn, "d left")), /*#__PURE__*/React.createElement("div", {
     style: {
       marginTop: 11
     }
@@ -13335,7 +13299,14 @@ function WeekBoard({
       lineHeight: 1.5,
       minWidth: 0
     }
-  }, done.map(r => poolLabel(r.e)).join(" · "))), !board.owed && /*#__PURE__*/React.createElement("div", {
+  }, done.map(r => r.e.ex + (r.did.length ? " " + nice(r.did[0]) : "")).join(" · "))), board.rows.length === 0 && /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 12.5,
+      color: C.muted,
+      lineHeight: 1.55,
+      marginTop: 11
+    }
+  }, "Nothing in the week yet. Tap Edit to write what it owes you \u2014 each lift with its own sets, reps and effort."), !board.owed && board.asked > 0 && /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: 12.5,
       color: C.good,
@@ -13359,115 +13330,215 @@ function WeekBoard({
     key: r.e.id,
     sm: true,
     onClick: () => onAdd(r.e)
-  }, "+ ", poolLabel(r.e))))));
+  }, "+ ", r.e.ex)))));
 }
 
-/* Setting the week up, and keeping it honest afterwards. */
+/* Writing the week: the lift, the numbers it is done with, and how many times.
+   The same lift twice with different numbers is two pieces of work. */
 function WeekSheet({
   open,
   onClose,
   program,
-  setProgram,
-  onPick
+  setPool,
+  onPick,
+  onOn,
+  onOff
 }) {
+  const [openId, setOpenId] = useState(null);
   if (!open) return null;
   const pool = poolOf(program),
     on = weekOn(program);
-  const setPool = fn => setProgram(pr => ({
-    ...pr,
-    week: {
-      ...(pr.week || {}),
-      on: true,
-      pool: fn(poolOf(pr))
-    }
-  }));
+  const dayCount = Object.keys(program && program.days || {}).length;
   const patch = (id, p) => setPool(l => l.map(e => e.id === id ? {
     ...e,
     ...p
   } : e));
-  const dayCount = Object.keys(program && program.days || {}).length;
-  const row = e => /*#__PURE__*/React.createElement("div", {
-    key: e.id,
-    style: {
-      display: "flex",
-      alignItems: "center",
-      gap: 9,
-      padding: "9px 0",
-      borderTop: `1px solid ${C.line}`
-    }
-  }, /*#__PURE__*/React.createElement("span", {
-    style: {
-      minWidth: 0,
-      flex: 1
-    }
-  }, /*#__PURE__*/React.createElement("span", {
-    style: {
-      display: "block",
-      fontWeight: 700,
-      fontSize: 13,
-      overflow: "hidden",
-      textOverflow: "ellipsis",
-      whiteSpace: "nowrap"
-    }
-  }, poolLabel(e)), /*#__PURE__*/React.createElement("span", {
-    style: {
-      display: "block",
-      fontFamily: MONO,
-      fontSize: 10.5,
-      color: C.faint,
-      marginTop: 2
-    }
-  }, slotSummary(e))), /*#__PURE__*/React.createElement(Stepper, {
-    compact: true,
-    value: e.times || 1,
-    min: 1,
-    max: 7,
-    onChange: v => patch(e.id, {
-      times: v
-    })
-  }), /*#__PURE__*/React.createElement("button", {
-    onClick: () => patch(e.id, {
-      must: e.must === false
-    }),
-    "aria-pressed": e.must !== false,
-    "aria-label": poolLabel(e) + (e.must === false ? ", optional" : ", every week"),
-    style: {
-      width: 34,
-      height: 32,
-      borderRadius: 9,
-      flexShrink: 0,
-      cursor: "pointer",
-      padding: 0,
-      display: "grid",
-      placeItems: "center",
-      WebkitTapHighlightColor: "transparent",
-      border: `1px solid ${e.must === false ? C.line : "transparent"}`,
-      background: e.must === false ? "rgba(255,255,255,0.03)" : tint(C.red, 0.22)
-    }
-  }, e.must === false ? /*#__PURE__*/React.createElement(Zap, {
-    size: 13,
-    style: {
-      color: C.faint
-    }
-  }) : /*#__PURE__*/React.createElement(Check, {
-    size: 14,
-    style: {
-      color: C.red
-    }
-  })), /*#__PURE__*/React.createElement("button", {
-    onClick: () => setPool(l => l.filter(x => x.id !== e.id)),
-    "aria-label": "Remove " + poolLabel(e),
-    style: {
-      background: "none",
-      border: "none",
-      color: C.faint,
-      cursor: "pointer",
-      padding: 4,
-      flexShrink: 0
-    }
-  }, /*#__PURE__*/React.createElement(X, {
-    size: 14
-  })));
+  const row = e => {
+    const timed = slotTimed(e),
+      shut = openId !== e.id;
+    const rungs = e.mode === "rpe" || e.mode === "rir" ? effortRungs(e.mode) : null;
+    const lim = e.mode === "pct" ? {
+      step: 2.5,
+      min: 30,
+      max: 105
+    } : {
+      step: 1,
+      min: 1,
+      max: 10
+    };
+    return /*#__PURE__*/React.createElement("div", {
+      key: e.id,
+      style: {
+        borderTop: `1px solid ${C.line}`
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        alignItems: "center",
+        gap: 9,
+        padding: "9px 0"
+      }
+    }, /*#__PURE__*/React.createElement("button", {
+      onClick: () => setOpenId(shut ? e.id : null),
+      style: {
+        minWidth: 0,
+        flex: 1,
+        background: "none",
+        border: "none",
+        padding: 0,
+        textAlign: "left",
+        color: C.text,
+        cursor: "pointer",
+        WebkitTapHighlightColor: "transparent"
+      }
+    }, /*#__PURE__*/React.createElement("span", {
+      style: {
+        display: "block",
+        fontWeight: 700,
+        fontSize: 13,
+        overflow: "hidden",
+        textOverflow: "ellipsis",
+        whiteSpace: "nowrap"
+      }
+    }, e.ex), /*#__PURE__*/React.createElement("span", {
+      style: {
+        display: "block",
+        fontFamily: MONO,
+        fontSize: 10.5,
+        color: C.muted,
+        marginTop: 2
+      }
+    }, slotSummary(e))), /*#__PURE__*/React.createElement(Stepper, {
+      compact: true,
+      value: e.times || 1,
+      min: 1,
+      max: 7,
+      onChange: v => patch(e.id, {
+        times: v
+      })
+    }), /*#__PURE__*/React.createElement("button", {
+      onClick: () => patch(e.id, {
+        must: e.must === false
+      }),
+      "aria-pressed": e.must !== false,
+      "aria-label": e.ex + (e.must === false ? ", only if there is time" : ", every week"),
+      style: {
+        width: 34,
+        height: 32,
+        borderRadius: 9,
+        flexShrink: 0,
+        cursor: "pointer",
+        padding: 0,
+        display: "grid",
+        placeItems: "center",
+        WebkitTapHighlightColor: "transparent",
+        border: `1px solid ${e.must === false ? C.line : "transparent"}`,
+        background: e.must === false ? "rgba(255,255,255,0.03)" : tint(C.red, 0.22)
+      }
+    }, e.must === false ? /*#__PURE__*/React.createElement(Zap, {
+      size: 13,
+      style: {
+        color: C.faint
+      }
+    }) : /*#__PURE__*/React.createElement(Check, {
+      size: 14,
+      style: {
+        color: C.red
+      }
+    })), /*#__PURE__*/React.createElement("button", {
+      onClick: () => setPool(l => l.filter(x => x.id !== e.id)),
+      "aria-label": "Remove " + e.ex,
+      style: {
+        background: "none",
+        border: "none",
+        color: C.faint,
+        cursor: "pointer",
+        padding: 4,
+        flexShrink: 0
+      }
+    }, /*#__PURE__*/React.createElement(X, {
+      size: 14
+    }))), !shut && /*#__PURE__*/React.createElement("div", {
+      style: {
+        padding: "2px 0 13px"
+      }
+    }, /*#__PURE__*/React.createElement(Segmented, {
+      value: timed ? "time" : e.mode,
+      onChange: m => patch(e.id, m === "time" ? {
+        metric: "time",
+        reps: 45
+      } : {
+        metric: "reps",
+        mode: m,
+        reps: e.metric === "time" ? 5 : e.reps,
+        val: m === "pct" ? 75 : m === "rir" ? 2 : 8
+      }),
+      options: MODES.map(m => ({
+        value: m.v,
+        label: m.t
+      })).concat([{
+        value: "time",
+        label: "Time"
+      }])
+    }), /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        gap: 12,
+        flexWrap: "wrap",
+        alignItems: "flex-end",
+        marginTop: 11
+      }
+    }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 10.5,
+        color: C.muted,
+        marginBottom: 5,
+        fontWeight: 700
+      }
+    }, "Sets"), /*#__PURE__*/React.createElement(Stepper, {
+      compact: true,
+      value: e.sets,
+      min: 1,
+      max: 12,
+      onChange: v => patch(e.id, {
+        sets: v
+      })
+    })), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 10.5,
+        color: C.muted,
+        marginBottom: 5,
+        fontWeight: 700
+      }
+    }, timed ? "Seconds" : "Reps"), /*#__PURE__*/React.createElement(Stepper, {
+      compact: true,
+      value: e.reps,
+      step: timed ? 5 : 1,
+      min: timed ? 5 : 1,
+      max: timed ? 900 : 30,
+      onChange: v => patch(e.id, {
+        reps: v
+      })
+    })), !timed && /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 10.5,
+        color: C.muted,
+        marginBottom: 5,
+        fontWeight: 700
+      }
+    }, e.mode === "pct" ? "% of max" : e.mode.toUpperCase()), /*#__PURE__*/React.createElement(Stepper, {
+      compact: true,
+      value: e.val,
+      step: lim.step,
+      min: lim.min,
+      max: lim.max,
+      rungs: rungs,
+      format: rungs ? v => effortDigits(v, e.mode) : null,
+      onChange: v => patch(e.id, {
+        val: v
+      })
+    })))));
+  };
   return /*#__PURE__*/React.createElement(Sheet, {
     open: open,
     onClose: onClose,
@@ -13479,20 +13550,14 @@ function WeekSheet({
       lineHeight: 1.6,
       marginBottom: 14
     }
-  }, "A block says what you do and when. This keeps the what and lets you choose the when: a list of work the week owes you, and each day you pull from it by how you feel and how much time there is. Your sets, reps and effort do not change, and nothing moves off the calendar \u2014 a movement you pull lands on today like any other."), /*#__PURE__*/React.createElement(Btn, {
+  }, "A block says what you do and when. This keeps the what and leaves the when to you: a list of work the week owes you, each piece with its own sets, reps and effort. Every day starts empty and you put on it what you are actually doing."), /*#__PURE__*/React.createElement(Btn, {
     kind: "primary",
     style: {
       width: "100%",
       minHeight: 46
     },
     disabled: !dayCount,
-    onClick: () => setProgram(pr => ({
-      ...pr,
-      week: {
-        on: true,
-        pool: poolFromDays(pr.days || {}, todayStr())
-      }
-    }))
+    onClick: () => onOn(true)
   }, "Build it from this block"), /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: 11.5,
@@ -13500,18 +13565,12 @@ function WeekSheet({
       lineHeight: 1.5,
       margin: "9px 0 14px"
     }
-  }, dayCount ? "Takes the fullest week of your block: every movement in it, how often it comes up, and the numbers it was written with. You can change all of it below." : "Nothing is planned yet, so there is nothing to read a week off. Start one empty and add movements."), /*#__PURE__*/React.createElement(Btn, {
+  }, dayCount ? "Takes the fullest week of your block: every piece of work in it, its numbers, and how often it comes up. The days ahead are emptied and kept, so going back to fixed days restores them." : "Nothing is planned yet, so there is nothing to read a week off. Start empty and add the work yourself."), /*#__PURE__*/React.createElement(Btn, {
     kind: "ghost",
     style: {
       width: "100%"
     },
-    onClick: () => setProgram(pr => ({
-      ...pr,
-      week: {
-        on: true,
-        pool: []
-      }
-    }))
+    onClick: () => onOn(false)
   }, "Start an empty week")) : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: 12.5,
@@ -13519,7 +13578,7 @@ function WeekSheet({
       lineHeight: 1.55,
       marginBottom: 6
     }
-  }, "What the week owes you. The tick means every week, no way around it; the clock means only if there is time. The number is how many times."), pool.map(row), !pool.length && /*#__PURE__*/React.createElement("div", {
+  }, "Tap a line to set its sets, reps and effort. The tick means every week; the lightning means only if there is time. The number beside it is how many times a week."), pool.map(row), !pool.length && /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: 13,
       color: C.faint,
@@ -13535,14 +13594,15 @@ function WeekSheet({
     onClick: onPick
   }, /*#__PURE__*/React.createElement(Plus, {
     size: 15
-  }), " Add a movement"), /*#__PURE__*/React.createElement("button", {
-    onClick: () => setProgram(pr => ({
-      ...pr,
-      week: {
-        ...(pr.week || {}),
-        on: false
-      }
-    })),
+  }), " Add a movement"), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 11,
+      color: C.faint,
+      lineHeight: 1.5,
+      marginTop: 8
+    }
+  }, "The same lift twice with different numbers is two pieces of work \u2014 add it again and give it its own sets, reps and effort."), /*#__PURE__*/React.createElement("button", {
+    onClick: onOff,
     style: {
       background: "none",
       border: "none",
@@ -13550,7 +13610,7 @@ function WeekSheet({
       fontWeight: 700,
       fontSize: 11.5,
       cursor: "pointer",
-      padding: "14px 0 0",
+      padding: "16px 0 0",
       width: "100%"
     }
   }, "Back to fixed days"), /*#__PURE__*/React.createElement("div", {
@@ -13560,7 +13620,7 @@ function WeekSheet({
       lineHeight: 1.5,
       marginTop: 8
     }
-  }, "Your week is kept, so you can turn it on again without building it twice.")));
+  }, "Your week is kept, and any day you emptied comes back if nothing has been put on it since.")));
 }
 
 /* ONE DAY, BEING TRAINED. The calendar above it owns which day that is; this
@@ -13582,6 +13642,7 @@ function DayTrainer({
   meetDays,
   meetName,
   logDate,
+  quiet,
   saveClip,
   dropClip
 }) {
@@ -13599,6 +13660,13 @@ function DayTrainer({
   const mains = names.filter(n => !state.exercises[n].parent);
   const [adding, setAdding] = useState(false);
   const [pickingLift, setPickingLift] = useState(false);
+  /* With the week in charge, a day holds only what was put on it. So an empty one
+     stays empty rather than opening a logger for whatever lift happened to be
+     selected — that would be the app choosing the session again. */
+  const [picked, setPicked] = useState(false);
+  useEffect(() => {
+    setPicked(false);
+  }, [logDate]);
   const [newName, setNewName] = useState("");
   const [linking, setLinking] = useState(false);
 
@@ -15759,7 +15827,27 @@ function DayTrainer({
     }
   }, "Reps, sets and effort stay as each week has them \u2014 that is the block doing its job.")), meetDays != null && meetDays >= 0 && meetDays <= 21 && /*#__PURE__*/React.createElement(Callout, {
     tone: "warn"
-  }, meetDays === 0 ? "Meet day" : `${meetDays} day${meetDays === 1 ? "" : "s"} to ${meetName || "your meet"}`, meetDays > 0 ? " — openers and taper matter more than another hard session now." : ""), sessionRows.length === 0 ? logger : /*#__PURE__*/React.createElement(React.Fragment, null, sessionRows.map(d => /*#__PURE__*/React.createElement(React.Fragment, {
+  }, meetDays === 0 ? "Meet day" : `${meetDays} day${meetDays === 1 ? "" : "s"} to ${meetName || "your meet"}`, meetDays > 0 ? " — openers and taper matter more than another hard session now." : ""), sessionRows.length === 0 && quiet && !picked ? /*#__PURE__*/React.createElement(Card, {
+    style: {
+      textAlign: "center",
+      padding: "22px 18px"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 13.5,
+      color: C.muted,
+      lineHeight: 1.6
+    }
+  }, "Nothing on this day yet. Add a piece of the week above, or pick a lift and log it."), /*#__PURE__*/React.createElement(Btn, {
+    kind: "ghost",
+    style: {
+      width: "100%",
+      marginTop: 14
+    },
+    onClick: () => setPickingLift(true)
+  }, /*#__PURE__*/React.createElement(Plus, {
+    size: 15
+  }), " Pick a lift")) : sessionRows.length === 0 ? logger : /*#__PURE__*/React.createElement(React.Fragment, null, sessionRows.map(d => /*#__PURE__*/React.createElement(React.Fragment, {
     key: d.sl.id
   }, d.grouped && d.first && /*#__PURE__*/React.createElement("div", {
     style: {
@@ -15985,6 +16073,7 @@ function DayTrainer({
     unit: unit,
     todaySlots: sessionSlots,
     onPick: name => {
+      setPicked(true);
       // Standing in the gym and swapping a movement is a change to the plan,
       // not a detour from it — otherwise the calendar keeps asking for a lift
       // you have already decided against.

@@ -3,6 +3,8 @@ import { open, toTrain } from './harness.mjs';
 let F = 0;
 const say = (b, m) => { if (!b) F++; console.log((b ? 'PASS ' : 'FAIL ') + m); };
 const body = (p) => p.evaluate(() => document.body.innerText);
+const todayKey = () => { const d = new Date();
+  return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
 const store = (p) => p.evaluate(() => JSON.parse(localStorage.getItem('lift-weight-suggester-v1')));
 const tap = async (p, t) => { await p.evaluate((x) => { const el = [...document.querySelectorAll('button')]
   .filter((y) => y.textContent.trim() === x).pop(); if (el) el.click(); }, t); await p.waitForTimeout(900); };
@@ -29,6 +31,8 @@ const SEED = (logged) => new Function(`
   const mon = (k) => { const y = new Date(base); y.setDate(y.getDate()+k);
     return y.getFullYear()+'-'+String(y.getMonth()+1).padStart(2,'0')+'-'+String(y.getDate()).padStart(2,'0'); };
   const at = (k) => { const y = new Date(base); y.setDate(y.getDate()+k); y.setHours(12,0,0,0); return y.getTime(); };
+  const is = (k) => { const y = new Date(); y.setDate(y.getDate()+k);
+    return y.getFullYear()+'-'+String(y.getMonth()+1).padStart(2,'0')+'-'+String(y.getDate()).padStart(2,'0'); };
   const S=(w,r,rpe,d)=>({id:'x'+Math.random(),ts:now-d*DAY,weight:w,reps:r,rpe,backoff:false});
   const sl=(ex,role,sets,reps,mode,val)=>({id:'i'+Math.random(),ex,metric:'reps',role,sets,reps,mode,val,bo:null,note:''});
   const ex = {
@@ -47,6 +51,9 @@ const SEED = (logged) => new Function(`
       [mon(1)]: [sl('Competition Bench','main',1,3,'rpe',8.5)],
       [mon(2)]: [sl('Conventional Deadlift','main',1,3,'rpe',8.5)],
       [mon(3)]: [sl('Low-Bar Squat','main',4,6,'rpe',7.5), sl('Barbell Row','accessory',4,8,'rir',2)],
+      // Far enough ahead to be a different week whatever day this runs on, so
+      // there is always something for the switch to empty and keep.
+      [is(10)]: [sl('Barbell Row','accessory',4,8,'rir',2)],
     } },
     settings:{unit:'lb',round:5,bar:45,inputMode:'rpe',sex:'male',trainingMode:'rpe',maxMode:'dynamic',
       topPct:85,onboarded:true,tour:true,backoff:{sets:1,reps:5,rpe:8,level:'normal',pct:75,steps:[]}},
@@ -62,15 +69,19 @@ const SEED = (logged) => new Function(`
   await tap(p, 'Train by the week…');
   await tap(p, 'Build it from this block');
   const w = await body(p);
-  for (const n of ['Heavy squat', 'Heavy bench', 'Heavy deadlift', 'Volume squat', 'Barbell Row'])
+  for (const n of ['Low-Bar Squat', 'Competition Bench', 'Conventional Deadlift', 'Barbell Row'])
     say(new RegExp(n).test(w), `the week reads "${n}" off the block`);
   say(/3 @ RPE 8\.5/.test(w) && /4×6 @ RPE 7\.5/.test(w), 'and keeps the numbers each was written with');
+  // Nothing is called a heavy day or a speed day: the numbers say which is which.
+  say(!/Heavy |Volume |Speed /.test(w), 'and names none of them heavy, volume or speed');
   const st = await store(p);
   const pool = st.program.week.pool;
   say(pool.length === 5, 'five distinct pieces of work: ' + pool.length);
-  say(pool.filter((e) => e.tag === 'heavy').length === 3, 'three of them tagged heavy');
-  // Nothing about the block itself was touched.
-  say(Object.keys(st.program.days).length === 4, 'the block is left exactly as it was');
+  const sq = pool.filter((e) => e.ex === 'Low-Bar Squat');
+  say(sq.length === 2, 'the same lift at two prescriptions is two pieces: ' + sq.length);
+  say(sq.some((e) => e.sets === 1 && e.reps === 3) && sq.some((e) => e.sets === 4 && e.reps === 6),
+    'each with its own sets and reps');
+  say(!pool.some((e) => e.tag), 'and no entry carries a kind-of-day label');
   if (errs.length) { F++; console.log('  ' + errs[0].slice(0, 200)); }
   await b.close();
 }
@@ -86,13 +97,24 @@ const SEED = (logged) => new Function(`
   await p.waitForTimeout(600);
   const t = await body(p);
   say(/THIS WEEK/.test(t), 'the board is on the training screen');
-  /* The block wrote that squat on Monday and it was logged there. It must count
-     without anything being migrated. */
-  say(/1\/5/.test(t), 'a session the block wrote already counts: ' + (t.match(/\d\/\d · \d+d left/) || ['-'])[0]);
-  const board = t.slice(t.indexOf('THIS WEEK'));
-  say(/Heavy squat/.test(board.slice(board.indexOf('·'))), 'the done lift is named');
-  say(!/Heavy squat[\s\S]{0,40}Add/.test(board), 'and is no longer offered');
-  say(/Heavy deadlift[\s\S]{0,30}Add/.test(board), 'what is left still carries a button');
+  /* The squat the block wrote on Monday was logged there, so it counts without
+     anything being migrated. */
+  say(/1\/5/.test(t), 'work already done counts: ' + (t.match(/\d\/\d · \d+d left/) || ['-'])[0]);
+  /* AND THE DAY IS EMPTY. Nothing sits on a day unless it was put there. */
+  const st2 = await store(p);
+  const ds2 = (() => { const d = new Date();
+    return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); })();
+  say(!((st2.program.days[ds2] || []).length), 'today starts empty: '
+    + ((st2.program.days[ds2] || []).map((x) => x.ex).join(', ') || 'nothing'));
+  const parked = st2.program.week.parked || {};
+  say(Object.keys(parked).length > 0, 'and the days it emptied are kept: '
+    + Object.keys(parked).join(', '));
+  say(Object.keys(parked).every((k) => k >= ds2), 'only days from today on were emptied');
+  /* And the screen says so, rather than opening a logger for whatever lift was
+     last selected: nothing is surfaced that was not put there. */
+  say(/Nothing on this day yet/.test(t), 'the day says it is empty');
+  say(!/Log set/.test(t), 'and no session appears that nobody planned');
+  say(/Conventional Deadlift[\s\S]{0,60}Add/.test(t), 'what is left carries a button');
   if (errs.length) { F++; console.log('  ' + errs[0].slice(0, 200)); }
   await b.close();
 }
@@ -109,21 +131,21 @@ const SEED = (logged) => new Function(`
   const before = (await store(p)).program.days;
   const today = new Date();
   const ds = today.getFullYear()+'-'+String(today.getMonth()+1).padStart(2,'0')+'-'+String(today.getDate()).padStart(2,'0');
-  say(await addRow(p, 'Heavy deadlift'), 'tapped Add on the heavy deadlift');
+  say(await addRow(p, 'Conventional Deadlift'), 'tapped Add on the deadlift');
   const after = (await store(p)).program.days;
   const added = (after[ds] || []).filter((x) => x.ex === 'Conventional Deadlift');
   say(added.length === 1, 'it lands on today as an ordinary slot: ' + added.length);
   say(added[0] && added[0].sets === 1 && added[0].reps === 3 && added[0].val === 8.5,
     'with the prescription the week holds: ' + JSON.stringify(added[0] && { s: added[0].sets, r: added[0].reps, v: added[0].val }));
   say(!!(added[0] && added[0].from), 'and remembers which piece of the week it is');
-  say(/ON TODAY/.test(await body(p)), 'the board says it is on today');
+  say(/ADDED/.test(await body(p)), 'the board says it is on the day');
   // It is now trainable like anything else.
   say(/Conventional Deadlift/.test(await body(p)), 'and the session below carries it');
   if (errs.length) { F++; console.log('  ' + errs[0].slice(0, 200)); }
   await b.close();
 }
 
-/* ---- 4. The rules that do not bend ---- */
+/* ---- 4. No rules of its own ---- */
 {
   const { b, p, errs } = await open(SEED(false));
   await toTrain(p);
@@ -132,19 +154,68 @@ const SEED = (logged) => new Function(`
   await tap(p, 'Build it from this block');
   await tapLabel(p, 'Close');
   await p.waitForTimeout(600);
-  /* Today already carries the block's volume squat, so a bench is the wrong
-     choice for it before any heavy work is on the day at all. */
-  const t0 = await body(p);
-  say(/Squat and bench do not share a day/.test(t0), 'squat and bench are kept apart: '
-    + (t0.match(/Squat and bench[^\n]*/) || ['-'])[0]);
-  await addRow(p, 'Heavy squat');
+  /* It holds no opinion about what may share a day: the lifter does. */
+  await addRow(p, 'Low-Bar Squat');
   const t = await body(p);
-  say(/One heavy lift a day/.test(t), 'and a second heavy lift is called out: '
-    + (t.match(/One heavy lift a day[^\n]*/) || ['-'])[0]);
-  // One row says one thing: the nearer rule wins rather than stacking.
-  say((t.match(/One heavy lift a day/g) || []).length <= 2, 'one reason a row, not a pile');
+  say(!/One heavy lift a day/.test(t) && !/do not share a day/.test(t) && !/48 hours/.test(t),
+    'it offers no rules of its own');
+  say(!/behind you by Thursday/.test(t), 'and no deadline it invented');
+  say(await addRow(p, 'Competition Bench'), 'anything can go on any day');
   // It warns, it does not block: the lifter is in the gym and the app is not.
-  say(await addRow(p, 'Heavy bench'), 'the button still works — it advises, it does not refuse');
+  if (errs.length) { F++; console.log('  ' + errs[0].slice(0, 200)); }
+  await b.close();
+}
+
+/* ---- 5. Each piece of work carries its own sets, reps and effort ---- */
+{
+  const { b, p, errs } = await open(SEED(false));
+  await toTrain(p);
+  await tapLabel(p, 'Block options');
+  await tap(p, 'Train by the week…');
+  await tap(p, 'Build it from this block');
+  // Open the first squat line.
+  await p.evaluate(() => { const el = [...document.querySelectorAll('button')]
+    .find((x) => /Low-Bar Squat/.test(x.textContent) && /@/.test(x.textContent)); if (el) el.click(); });
+  await p.waitForTimeout(600);
+  const t = await body(p);
+  say(/Sets/.test(t) && /Reps/.test(t) && /RPE/.test(t), 'a line opens onto sets, reps and effort');
+  say(/RIR/.test(t) && /%/.test(t), 'and can be written in RIR or a percentage instead');
+  const was = (await store(p)).program.week.pool.find((e) => e.ex === 'Low-Bar Squat' && e.sets === 1);
+  // Bump its reps.
+  const bumped = await p.evaluate(() => {
+    // The logger behind the sheet has a "Reps" too; the sheet's comes last.
+    const lab = [...document.querySelectorAll('div')].filter((d) => d.textContent.trim() === 'Reps' && !d.children.length).pop();
+    if (!lab) return false;
+    const bs = [...lab.parentElement.querySelectorAll('button')];
+    bs[bs.length - 1].click(); return true; });
+  await p.waitForTimeout(800);
+  say(bumped, 'the reps stepper is there');
+  const now = (await store(p)).program.week.pool.find((e) => e.id === was.id);
+  say(now.reps === was.reps + 1, `and it writes through: ${was.reps} -> ${now.reps}`);
+  say(new RegExp(`${now.sets} @ RPE`).test(await body(p)) || /@ RPE 8\.5/.test(await body(p)),
+    'the line reads back the new prescription');
+  if (errs.length) { F++; console.log('  ' + errs[0].slice(0, 200)); }
+  await b.close();
+}
+
+/* ---- 6. Going back gives the block its days again ---- */
+{
+  const { b, p, errs } = await open(SEED(false));
+  await toTrain(p);
+  const before = Object.keys((await store(p)).program.days).length;
+  await tapLabel(p, 'Block options');
+  await tap(p, 'Train by the week…');
+  await tap(p, 'Build it from this block');
+  say(Object.keys((await store(p)).program.days).length < before, 'switching on empties the days ahead');
+  await tap(p, 'Back to fixed days');
+  const st = await store(p);
+  say(Object.keys(st.program.days).length === before, 'switching back restores them: '
+    + Object.keys(st.program.days).length + ' of ' + before);
+  say(st.program.week.on === false, 'the week is off');
+  say((st.program.week.pool || []).length > 0, 'and kept, so it need not be built twice');
+  await tapLabel(p, 'Close');
+  await p.waitForTimeout(600);
+  say(!/THIS WEEK/.test(await body(p)), 'and the board is gone from the training screen');
   if (errs.length) { F++; console.log('  ' + errs[0].slice(0, 200)); }
   await b.close();
 }

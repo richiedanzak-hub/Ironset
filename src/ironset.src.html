@@ -3107,23 +3107,18 @@ function slotsFor(program, dateStr) {
    Nothing else changes. A movement pulled out of the week becomes an ordinary
    slot on today's date, with the sets, reps and effort it would have had, and
    every load still comes from the same estimator. */
-const TAGS = { heavy: "Heavy", volume: "Volume", speed: "Speed" };
-const TAG_ORDER = ["heavy", "volume", "speed", ""];
-const poolLabel = (e) => (e && e.tag && TAGS[e.tag] ? TAGS[e.tag] + " " + shortLift(e.ex).toLowerCase() : (e ? e.ex : ""));
-const weekOn = (pr) => !!(pr && pr.week && pr.week.on && ((pr.week.pool || []).length));
+const weekOn = (pr) => !!(pr && pr.week && pr.week.on);
 const poolOf = (pr) => ((pr && pr.week && pr.week.pool) || []);
-/* What kind of work a slot is, read off the slot itself. A movement you write by
-   hand still counts toward the week, so switching to this way of training needs
-   no migration and leaves the block exactly as it was. */
-const tagOf = (sl) => sl.role !== "main" ? ""
-  : sl.mode === "pct" && sl.val <= 72 ? "speed"
-  : (sl.sets || 1) >= 3 && (sl.reps || 1) >= 5 ? "volume" : "heavy";
+/* What a piece of work IS, which is its lift and the numbers against it. Two
+   entries for the same lift are told apart by their prescription, so "squat,
+   3x2 @ RPE 8.5" and "squat, 5x2 @ 60%" are two things without either of them
+   needing a name for what kind of day it belongs to. */
+const rxKey = (x) => [x.ex, x.metric || "reps", x.sets, x.reps, x.mode, x.val].join("|");
 const entryFor = (pool, sl) => (pool || []).find((e) => e.id === sl.from)
-  || (pool || []).find((e) => e.ex === sl.ex && (e.tag || "") === tagOf(sl)) || null;
+  || (pool || []).find((e) => rxKey(e) === rxKey(sl)) || null;
 const poolEntry = (name) => { const sl = newSlot(name);
-  return { id: uid(), ex: name, tag: sl.role === "main" ? "heavy" : "", times: 1, must: true,
-    metric: sl.metric, role: sl.role, sets: sl.sets, reps: sl.reps, mode: sl.mode, val: sl.val,
-    bo: null, note: "" }; };
+  return { id: uid(), ex: name, times: 1, must: true, metric: sl.metric, role: sl.role,
+    sets: sl.sets, reps: sl.reps, mode: sl.mode, val: sl.val, bo: null, note: "" }; };
 // A pool entry is a slot waiting for a day: it carries the whole prescription.
 const poolSlot = (e) => ({ ...newSlot(e.ex), metric: e.metric || "reps", role: e.role || "main",
   sets: e.sets, reps: e.reps, mode: e.mode, val: e.val, bo: e.bo || null,
@@ -3154,65 +3149,44 @@ function weekBoard(state, dateStr) {
   const asked = must.reduce((a, r) => a + (r.e.times || 1), 0);
   // Sunday is the last day of the week here, so "days left" counts today in.
   const endsIn = Math.max(0, daysBetween(dateStr, days[6]) + 1);
-  // Heavy work wants the back of the week free, so it is flagged once Friday comes.
-  const heavyLeft = must.filter((r) => r.e.tag === "heavy" && r.left > 0).length;
-  const late = heavyLeft > 0 && endsIn <= 3;
-  return { rows, must, owed, asked, done: asked - owed, endsIn, heavyLeft, late, days };
+  return { rows, must, owed, asked, done: asked - owed, endsIn, days };
 }
 
-/* THE RULES THAT DO NOT BEND. Being flexible about when is not the same as
-   being flexible about order: a week you shuffle still has to be one a body can
-   recover from. These do not block anything — the lifter is standing in the gym
-   and the app is not — they say what is wrong with the choice. */
-const clash = (a, b) =>
-  (a.c === "squat" && a.t === "heavy" && b.c === "deadlift" && b.t === "heavy") ||
-  (a.c === "deadlift" && a.t === "heavy" && b.c === "squat" && b.t === "heavy") ||
-  (a.c === "bench" && b.c === "bench" && a.t !== b.t
-    && TAG_ORDER.indexOf(a.t) < 2 && TAG_ORDER.indexOf(b.t) < 2);
-function weekWarnings(state, dateStr, entry) {
-  const pr = state.program || {}, pool = poolOf(pr), out = [];
-  const at = (d) => ((pr.days || {})[d] || []).map((sl) => entryFor(pool, sl)).filter(Boolean);
-  const me = { c: liftClass(entry.ex), t: entry.tag || "" };
-  const today = at(dateStr);
-  const heavy = entry.tag === "heavy" && today.find((e) => e.tag === "heavy");
-  if (heavy) out.push("One heavy lift a day. Today already has " + poolLabel(heavy).toLowerCase() + ".");
-  if (me.t && me.t !== "speed") {
-    const pair = today.find((e) => e.tag && e.tag !== "speed"
-      && ((me.c === "squat" && liftClass(e.ex) === "bench") || (me.c === "bench" && liftClass(e.ex) === "squat")));
-    if (pair) out.push("Squat and bench do not share a day. Today has " + poolLabel(pair).toLowerCase() + ".");
-  }
-  // Less than 48 hours is yesterday or today.
-  for (const d of [addDays(dateStr, -1), dateStr]) {
-    const hit = at(d).find((e) => e.id !== entry.id && clash(me, { c: liftClass(e.ex), t: e.tag || "" }));
-    if (hit) { out.push(poolLabel(hit) + " was " + (d === dateStr ? "today" : "yesterday") + ". Leave 48 hours."); break; }
-  }
-  return out;
-}
-
-/* Turning a block into a week: every movement a week of it asks for, with the
-   prescription it was written with and how often it comes up. */
-function poolFromDays(days, from) {
-  const week = weekDates(from || todayStr());
-  let best = week, most = -1;
+/* Turning a block into a week: every distinct piece of work a week of it asks
+   for, with the numbers it was written with and how often it comes up. */
+function poolFromDays(days) {
+  let best = weekDates(todayStr()), most = -1;
   // The richest week in the block, so a deload or a half-written week is not the
   // one the whole thing gets built from.
-  const keys = Object.keys(days || {}).sort();
-  for (const k of keys) {
+  for (const k of Object.keys(days || {}).sort()) {
     const w = weekDates(k), n = w.reduce((a, d) => a + ((days[d] || []).length), 0);
     if (n > most) { most = n; best = w; }
   }
   const out = [], byKey = {};
   for (const d of best) for (const sl of (days[d] || [])) {
-    const tag = tagOf(sl);
-    const key = sl.ex + "|" + tag;
+    const key = rxKey(sl);
     if (byKey[key]) { byKey[key].times++; continue; }
-    const e = { id: uid(), ex: sl.ex, tag, times: 1, must: true, metric: sl.metric || "reps",
+    const e = { id: uid(), ex: sl.ex, times: 1, must: true, metric: sl.metric || "reps",
       role: sl.role || "main", sets: sl.sets, reps: sl.reps, mode: sl.mode, val: sl.val,
       bo: sl.bo || null, note: sl.note || "", rest: sl.rest || undefined, amrap: sl.amrap || undefined };
     byKey[key] = e; out.push(e);
   }
-  out.sort((a, b) => (TAG_ORDER.indexOf(a.tag) - TAG_ORDER.indexOf(b.tag))
-    || (a.role === b.role ? 0 : a.role === "main" ? -1 : 1) || a.ex.localeCompare(b.ex));
+  // Main work first, then the rest, each in the order the week met it.
+  return out.filter((e) => e.role === "main").concat(out.filter((e) => e.role !== "main"));
+}
+
+/* Switching the week on empties the days ahead — nothing should sit on a day
+   unless it was put there — and keeps them, so going back to fixed days does
+   not mean rebuilding the block. */
+function parkDays(days, from) {
+  const keep = {}, parked = {};
+  for (const k of Object.keys(days || {})) (k < from ? keep : parked)[k] = days[k];
+  return { days: keep, parked };
+}
+function unparkDays(days, parked) {
+  const out = { ...(days || {}) };
+  // Only where the day is still empty: work pulled since then is not overwritten.
+  for (const k of Object.keys(parked || {})) if (!(out[k] || []).length) out[k] = parked[k];
   return out;
 }
 
@@ -6673,13 +6647,13 @@ function TrainTab({ state, setState, setSel, sel: selLift, models, addExercise, 
         </SectionHead>
 
       {board && mode === "train" ? (
-        <WeekBoard state={state} board={board} day={day} onEdit={() => setWeekOpen(true)}
+        <WeekBoard state={state} board={board} onEdit={() => setWeekOpen(true)}
           onAdd={(e) => writeDay(day, slots.concat([poolSlot(e)]))} />
       ) : null}
       {mode === "train" ? (
         <DayTrainer {...{ state, setState, sel: selLift, setSel, models, addExercise, updateExercise,
           logSet, updateSet, deleteSet, settings, setSetting, denoms, meetDays, meetName,
-          logDate: day, saveClip, dropClip }} />
+          logDate: day, quiet: !!board, saveClip, dropClip }} />
       ) : (<>
         {did.length > 0 && (
           <Card style={{ marginBottom: 12 }}>
@@ -6835,7 +6809,19 @@ function TrainTab({ state, setState, setSel, sel: selLift, models, addExercise, 
         onDelete={(id) => setLibrary((l) => l.filter((x) => x.id !== id))} />
 
       <WeekSheet open={weekOpen} onClose={() => setWeekOpen(false)} program={program}
-        setProgram={setProgram} onPick={() => { setWeekOpen(false); setPicking({ mode: "pool" }); }} />
+        setPool={(fn) => setProgram((pr) => ({ ...pr,
+          week: { ...(pr.week || {}), on: true, pool: fn(poolOf(pr)) } }))}
+        onPick={() => { setWeekOpen(false); setPicking({ mode: "pool" }); }}
+        /* Switching on empties the days ahead and keeps them: nothing sits on a
+           day unless it was put there, and nothing is thrown away either. */
+        onOn={(fromBlock) => setProgram((pr) => {
+          const split = parkDays(pr.days || {}, todayStr());
+          return { ...pr, days: split.days, week: { on: true, parked: split.parked,
+            pool: fromBlock ? poolFromDays(pr.days || {}) : poolOf(pr) } };
+        })}
+        onOff={() => setProgram((pr) => ({ ...pr,
+          days: unparkDays(pr.days || {}, (pr.week || {}).parked),
+          week: { ...(pr.week || {}), on: false, parked: null } }))} />
 
       <BlockSheet open={blockOpen} onClose={() => setBlockOpen(false)} program={program}
         setProgram={setProgram} stats={blockStats} libraryCount={library.length}
@@ -7248,50 +7234,35 @@ function BlockSheet({ open, onClose, program, setProgram, stats, libraryCount,
   );
 }
 
-/* THE WEEK, as a thing you owe rather than a thing you were given. What is done
-   carries its day, what is left carries a button that drops it onto today. */
-function WeekBoard({ state, board, day, onAdd, onEdit }) {
+/* THE WEEK, as a list of things you owe rather than a plan you were handed.
+   Each one is its lift and its numbers: nothing is called a heavy day or a
+   speed day, because 3x2 @ RPE 8.5 and 5x2 @ 60% already say which is which. */
+function WeekBoard({ state, board, onAdd, onEdit }) {
   const pct = board.asked ? board.done / board.asked : 0;
   const may = board.rows.filter((r) => r.e.must === false && r.left > 0);
   const done = board.must.filter((r) => r.left === 0);
   const nice = (d) => dayStart(d).toLocaleDateString(undefined, { weekday: "short" });
   const row = (r) => {
-    const warn = r.left > 0 && !r.onToday ? weekWarnings(state, day, r.e) : [];
     const hue = hueFor(r.e.ex, state);
     return (
-      <div key={r.e.id} style={{ borderTop: `1px solid ${C.line}` }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 9, padding: "9px 0", minHeight: 38 }}>
-          <span style={{ width: 3, height: 20, borderRadius: 2, flexShrink: 0,
-            background: r.left === 0 ? C.good : hue, opacity: r.left === 0 ? 0.5 : 1 }} />
-          <span style={{ minWidth: 0, flex: 1 }}>
-            <span style={{ display: "block", fontWeight: r.left ? 700 : 600, fontSize: 13,
-              color: r.left ? C.text : C.muted, overflow: "hidden", textOverflow: "ellipsis",
-              whiteSpace: "nowrap" }}>{poolLabel(r.e)}</span>
-            {(r.e.times || 1) > 1 && (
-              <span style={{ display: "block", fontFamily: MONO, fontSize: 10, color: C.faint, marginTop: 2 }}>
-                {r.done} of {r.e.times} this week
-              </span>
-            )}
+      <div key={r.e.id} style={{ display: "flex", alignItems: "center", gap: 9, padding: "9px 0",
+        minHeight: 40, borderTop: `1px solid ${C.line}` }}>
+        <span style={{ width: 3, height: 24, borderRadius: 2, flexShrink: 0, background: hue }} />
+        <span style={{ minWidth: 0, flex: 1 }}>
+          <span style={{ display: "block", fontWeight: 700, fontSize: 13, overflow: "hidden",
+            textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.e.ex}</span>
+          <span style={{ display: "block", fontFamily: MONO, fontSize: 10.5, color: C.muted, marginTop: 2 }}>
+            {slotSummary(r.e, state)}{(r.e.times || 1) > 1 ? ` · ${r.done} of ${r.e.times}` : ""}
           </span>
-          {r.left === 0 ? (
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 5, flexShrink: 0 }}>
-              <Check size={13} style={{ color: C.good }} />
-              <span style={{ fontFamily: MONO, fontSize: 10.5, color: C.good }}>
-                {r.did.length ? r.did.map(nice).join(", ") : "done"}
-              </span>
-            </span>
-          ) : r.onToday ? (
-            <span style={{ fontFamily: MONO, fontSize: 10.5, color: hue, flexShrink: 0,
-              letterSpacing: "0.04em" }}>ON TODAY</span>
-          ) : (
-            <Btn kind="ghost" style={{ minHeight: 32, fontSize: 12, padding: "6px 12px", flexShrink: 0 }}
-              onClick={() => onAdd(r.e)}>
-              <Plus size={13} /> Add
-            </Btn>
-          )}
-        </div>
-        {warn.length > 0 && (
-          <div style={{ fontSize: 11, color: C.gold, lineHeight: 1.45, padding: "0 0 9px 12px" }}>{warn[0]}</div>
+        </span>
+        {r.onToday ? (
+          <span style={{ fontFamily: MONO, fontSize: 10.5, color: hue, flexShrink: 0,
+            letterSpacing: "0.04em" }}>ADDED</span>
+        ) : (
+          <Btn kind="ghost" style={{ minHeight: 32, fontSize: 12, padding: "6px 12px", flexShrink: 0 }}
+            onClick={() => onAdd(r.e)}>
+            <Plus size={13} /> Add
+          </Btn>
         )}
       </div>
     );
@@ -7315,15 +7286,8 @@ function WeekBoard({ state, board, day, onAdd, onEdit }) {
           {board.done}/{board.asked} · {board.endsIn}d left
         </span>
       </div>
-      {board.late && (
-        <Callout tone="warn" style={{ marginTop: 11 }}>
-          {board.heavyLeft === 1 ? "One heavy lift is" : board.heavyLeft + " heavy lifts are"} still owed and
-          there {board.endsIn === 1 ? "is one day" : "are " + board.endsIn + " days"} left. Heavy work wants to be
-          behind you by Thursday.
-        </Callout>
-      )}
-      {/* What you still owe leads; what is already done collapses to one line, so
-          a full week does not push the session you are doing off the screen. */}
+      {/* What you still owe leads; what is done collapses to one line, so a full
+          week does not push the session you are doing off the screen. */}
       <div style={{ marginTop: 11 }}>
         {board.must.filter((r) => r.left > 0).sort((a, b) => (a.onToday ? 1 : 0) - (b.onToday ? 1 : 0)).map(row)}
       </div>
@@ -7332,11 +7296,17 @@ function WeekBoard({ state, board, day, onAdd, onEdit }) {
           paddingTop: 11, borderTop: `1px solid ${C.line}` }}>
           <Check size={13} style={{ color: C.good, flexShrink: 0, marginTop: 1 }} />
           <span style={{ fontSize: 11.5, color: C.muted, lineHeight: 1.5, minWidth: 0 }}>
-            {done.map((r) => poolLabel(r.e)).join(" · ")}
+            {done.map((r) => r.e.ex + (r.did.length ? " " + nice(r.did[0]) : "")).join(" · ")}
           </span>
         </div>
       )}
-      {!board.owed && (
+      {board.rows.length === 0 && (
+        <div style={{ fontSize: 12.5, color: C.muted, lineHeight: 1.55, marginTop: 11 }}>
+          Nothing in the week yet. Tap Edit to write what it owes you — each lift with its own
+          sets, reps and effort.
+        </div>
+      )}
+      {!board.owed && board.asked > 0 && (
         <div style={{ fontSize: 12.5, color: C.good, fontWeight: 600, marginTop: 11 }}>
           The week is covered. Anything else today is a bonus.
         </div>
@@ -7346,7 +7316,7 @@ function WeekBoard({ state, board, day, onAdd, onEdit }) {
           <div style={{ ...label, fontSize: 9, color: C.faint, margin: "15px 0 8px" }}>If you have time</div>
           <div style={{ display: "flex", gap: 7, flexWrap: "wrap" }}>
             {may.map((r) => (
-              <Chip key={r.e.id} sm onClick={() => onAdd(r.e)}>+ {poolLabel(r.e)}</Chip>
+              <Chip key={r.e.id} sm onClick={() => onAdd(r.e)}>+ {r.e.ex}</Chip>
             ))}
           </div>
         </>
@@ -7355,69 +7325,100 @@ function WeekBoard({ state, board, day, onAdd, onEdit }) {
   );
 }
 
-/* Setting the week up, and keeping it honest afterwards. */
-function WeekSheet({ open, onClose, program, setProgram, onPick }) {
+/* Writing the week: the lift, the numbers it is done with, and how many times.
+   The same lift twice with different numbers is two pieces of work. */
+function WeekSheet({ open, onClose, program, setPool, onPick, onOn, onOff }) {
+  const [openId, setOpenId] = useState(null);
   if (!open) return null;
   const pool = poolOf(program), on = weekOn(program);
-  const setPool = (fn) => setProgram((pr) => ({ ...pr,
-    week: { ...(pr.week || {}), on: true, pool: fn(poolOf(pr)) } }));
-  const patch = (id, p) => setPool((l) => l.map((e) => (e.id === id ? { ...e, ...p } : e)));
   const dayCount = Object.keys((program && program.days) || {}).length;
-  const row = (e) => (
-    <div key={e.id} style={{ display: "flex", alignItems: "center", gap: 9, padding: "9px 0",
-      borderTop: `1px solid ${C.line}` }}>
-      <span style={{ minWidth: 0, flex: 1 }}>
-        <span style={{ display: "block", fontWeight: 700, fontSize: 13, overflow: "hidden",
-          textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{poolLabel(e)}</span>
-        <span style={{ display: "block", fontFamily: MONO, fontSize: 10.5, color: C.faint, marginTop: 2 }}>
-          {slotSummary(e)}
-        </span>
-      </span>
-      <Stepper compact value={e.times || 1} min={1} max={7} onChange={(v) => patch(e.id, { times: v })} />
-      <button onClick={() => patch(e.id, { must: e.must === false })} aria-pressed={e.must !== false}
-        aria-label={poolLabel(e) + (e.must === false ? ", optional" : ", every week")}
-        style={{ width: 34, height: 32, borderRadius: 9, flexShrink: 0, cursor: "pointer", padding: 0,
-          display: "grid", placeItems: "center", WebkitTapHighlightColor: "transparent",
-          border: `1px solid ${e.must === false ? C.line : "transparent"}`,
-          background: e.must === false ? "rgba(255,255,255,0.03)" : tint(C.red, 0.22) }}>
-        {e.must === false ? <Zap size={13} style={{ color: C.faint }} /> : <Check size={14} style={{ color: C.red }} />}
-      </button>
-      <button onClick={() => setPool((l) => l.filter((x) => x.id !== e.id))} aria-label={"Remove " + poolLabel(e)}
-        style={{ background: "none", border: "none", color: C.faint, cursor: "pointer", padding: 4, flexShrink: 0 }}>
-        <X size={14} />
-      </button>
-    </div>
-  );
+  const patch = (id, p) => setPool((l) => l.map((e) => (e.id === id ? { ...e, ...p } : e)));
+  const row = (e) => {
+    const timed = slotTimed(e), shut = openId !== e.id;
+    const rungs = e.mode === "rpe" || e.mode === "rir" ? effortRungs(e.mode) : null;
+    const lim = e.mode === "pct" ? { step: 2.5, min: 30, max: 105 } : { step: 1, min: 1, max: 10 };
+    return (
+      <div key={e.id} style={{ borderTop: `1px solid ${C.line}` }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 9, padding: "9px 0" }}>
+          <button onClick={() => setOpenId(shut ? e.id : null)} style={{ minWidth: 0, flex: 1,
+            background: "none", border: "none", padding: 0, textAlign: "left", color: C.text,
+            cursor: "pointer", WebkitTapHighlightColor: "transparent" }}>
+            <span style={{ display: "block", fontWeight: 700, fontSize: 13, overflow: "hidden",
+              textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{e.ex}</span>
+            <span style={{ display: "block", fontFamily: MONO, fontSize: 10.5, color: C.muted, marginTop: 2 }}>
+              {slotSummary(e)}
+            </span>
+          </button>
+          <Stepper compact value={e.times || 1} min={1} max={7} onChange={(v) => patch(e.id, { times: v })} />
+          <button onClick={() => patch(e.id, { must: e.must === false })} aria-pressed={e.must !== false}
+            aria-label={e.ex + (e.must === false ? ", only if there is time" : ", every week")}
+            style={{ width: 34, height: 32, borderRadius: 9, flexShrink: 0, cursor: "pointer", padding: 0,
+              display: "grid", placeItems: "center", WebkitTapHighlightColor: "transparent",
+              border: `1px solid ${e.must === false ? C.line : "transparent"}`,
+              background: e.must === false ? "rgba(255,255,255,0.03)" : tint(C.red, 0.22) }}>
+            {e.must === false ? <Zap size={13} style={{ color: C.faint }} /> : <Check size={14} style={{ color: C.red }} />}
+          </button>
+          <button onClick={() => setPool((l) => l.filter((x) => x.id !== e.id))} aria-label={"Remove " + e.ex}
+            style={{ background: "none", border: "none", color: C.faint, cursor: "pointer", padding: 4, flexShrink: 0 }}>
+            <X size={14} />
+          </button>
+        </div>
+        {!shut && (
+          <div style={{ padding: "2px 0 13px" }}>
+            <Segmented value={timed ? "time" : e.mode}
+              onChange={(m) => patch(e.id, m === "time" ? { metric: "time", reps: 45 }
+                : { metric: "reps", mode: m, reps: e.metric === "time" ? 5 : e.reps,
+                    val: m === "pct" ? 75 : m === "rir" ? 2 : 8 })}
+              options={MODES.map((m) => ({ value: m.v, label: m.t })).concat([{ value: "time", label: "Time" }])} />
+            <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "flex-end", marginTop: 11 }}>
+              <div>
+                <div style={{ fontSize: 10.5, color: C.muted, marginBottom: 5, fontWeight: 700 }}>Sets</div>
+                <Stepper compact value={e.sets} min={1} max={12} onChange={(v) => patch(e.id, { sets: v })} />
+              </div>
+              <div>
+                <div style={{ fontSize: 10.5, color: C.muted, marginBottom: 5, fontWeight: 700 }}>{timed ? "Seconds" : "Reps"}</div>
+                <Stepper compact value={e.reps} step={timed ? 5 : 1} min={timed ? 5 : 1} max={timed ? 900 : 30}
+                  onChange={(v) => patch(e.id, { reps: v })} />
+              </div>
+              {!timed && (
+                <div>
+                  <div style={{ fontSize: 10.5, color: C.muted, marginBottom: 5, fontWeight: 700 }}>
+                    {e.mode === "pct" ? "% of max" : e.mode.toUpperCase()}
+                  </div>
+                  <Stepper compact value={e.val} step={lim.step} min={lim.min} max={lim.max}
+                    rungs={rungs} format={rungs ? (v) => effortDigits(v, e.mode) : null}
+                    onChange={(v) => patch(e.id, { val: v })} />
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
   return (
     <Sheet open={open} onClose={onClose} title="Train by the week">
       {!on ? (
         <>
           <div style={{ fontSize: 13, color: C.muted, lineHeight: 1.6, marginBottom: 14 }}>
-            A block says what you do and when. This keeps the what and lets you choose the when:
-            a list of work the week owes you, and each day you pull from it by how you feel and how
-            much time there is. Your sets, reps and effort do not change, and nothing moves off the
-            calendar — a movement you pull lands on today like any other.
+            A block says what you do and when. This keeps the what and leaves the when to you: a list
+            of work the week owes you, each piece with its own sets, reps and effort. Every day starts
+            empty and you put on it what you are actually doing.
           </div>
           <Btn kind="primary" style={{ width: "100%", minHeight: 46 }} disabled={!dayCount}
-            onClick={() => setProgram((pr) => ({ ...pr,
-              week: { on: true, pool: poolFromDays(pr.days || {}, todayStr()) } }))}>
-            Build it from this block
-          </Btn>
+            onClick={() => onOn(true)}>Build it from this block</Btn>
           <div style={{ fontSize: 11.5, color: C.faint, lineHeight: 1.5, margin: "9px 0 14px" }}>
             {dayCount
-              ? "Takes the fullest week of your block: every movement in it, how often it comes up, and the numbers it was written with. You can change all of it below."
-              : "Nothing is planned yet, so there is nothing to read a week off. Start one empty and add movements."}
+              ? "Takes the fullest week of your block: every piece of work in it, its numbers, and how often it comes up. The days ahead are emptied and kept, so going back to fixed days restores them."
+              : "Nothing is planned yet, so there is nothing to read a week off. Start empty and add the work yourself."}
           </div>
-          <Btn kind="ghost" style={{ width: "100%" }}
-            onClick={() => setProgram((pr) => ({ ...pr, week: { on: true, pool: [] } }))}>
-            Start an empty week
-          </Btn>
+          <Btn kind="ghost" style={{ width: "100%" }} onClick={() => onOn(false)}>Start an empty week</Btn>
         </>
       ) : (
         <>
           <div style={{ fontSize: 12.5, color: C.muted, lineHeight: 1.55, marginBottom: 6 }}>
-            What the week owes you. The tick means every week, no way around it; the clock means only
-            if there is time. The number is how many times.
+            Tap a line to set its sets, reps and effort. The tick means every week; the lightning means
+            only if there is time. The number beside it is how many times a week.
           </div>
           {pool.map(row)}
           {!pool.length && (
@@ -7428,13 +7429,16 @@ function WeekSheet({ open, onClose, program, setProgram, onPick }) {
           <Btn kind="solid" style={{ width: "100%", marginTop: 12 }} onClick={onPick}>
             <Plus size={15} /> Add a movement
           </Btn>
-          <button onClick={() => setProgram((pr) => ({ ...pr, week: { ...(pr.week || {}), on: false } }))}
-            style={{ background: "none", border: "none", color: C.faint, fontWeight: 700, fontSize: 11.5,
-              cursor: "pointer", padding: "14px 0 0", width: "100%" }}>
+          <div style={{ fontSize: 11, color: C.faint, lineHeight: 1.5, marginTop: 8 }}>
+            The same lift twice with different numbers is two pieces of work — add it again and give it
+            its own sets, reps and effort.
+          </div>
+          <button onClick={onOff} style={{ background: "none", border: "none", color: C.faint,
+            fontWeight: 700, fontSize: 11.5, cursor: "pointer", padding: "16px 0 0", width: "100%" }}>
             Back to fixed days
           </button>
           <div style={{ fontSize: 11, color: C.faint, lineHeight: 1.5, marginTop: 8 }}>
-            Your week is kept, so you can turn it on again without building it twice.
+            Your week is kept, and any day you emptied comes back if nothing has been put on it since.
           </div>
         </>
       )}
@@ -7444,7 +7448,7 @@ function WeekSheet({ open, onClose, program, setProgram, onPick }) {
 
 /* ONE DAY, BEING TRAINED. The calendar above it owns which day that is; this
    owns everything that happens inside it. */
-function DayTrainer({ state, setState, sel, setSel, models, addExercise, updateExercise, logSet, updateSet, deleteSet, settings, setSetting, denoms, meetDays, meetName, logDate, saveClip, dropClip }) {
+function DayTrainer({ state, setState, sel, setSel, models, addExercise, updateExercise, logSet, updateSet, deleteSet, settings, setSetting, denoms, meetDays, meetName, logDate, quiet, saveClip, dropClip }) {
   const { unit, round, bar } = settings;
   // A programmed slot carries its own intensity language, so the tab's mode is an
   // override on top of the global setting rather than the setting itself: the top
@@ -7455,6 +7459,11 @@ function DayTrainer({ state, setState, sel, setSel, models, addExercise, updateE
   const mains = names.filter((n) => !state.exercises[n].parent);
   const [adding, setAdding] = useState(false);
   const [pickingLift, setPickingLift] = useState(false);
+  /* With the week in charge, a day holds only what was put on it. So an empty one
+     stays empty rather than opening a logger for whatever lift happened to be
+     selected — that would be the app choosing the session again. */
+  const [picked, setPicked] = useState(false);
+  useEffect(() => { setPicked(false); }, [logDate]);
   const [newName, setNewName] = useState("");
   const [linking, setLinking] = useState(false);
 
@@ -8826,7 +8835,16 @@ function DayTrainer({ state, setState, sel, setSel, models, addExercise, updateE
           card: one movement visible at a time, and a sideways tap needed to find
           out what came next — a navigation problem invented entirely by the
           layout, for a list that was never longer than a phone screen. */}
-      {sessionRows.length === 0 ? logger : (<>
+      {sessionRows.length === 0 && quiet && !picked ? (
+        <Card style={{ textAlign: "center", padding: "22px 18px" }}>
+          <div style={{ fontSize: 13.5, color: C.muted, lineHeight: 1.6 }}>
+            Nothing on this day yet. Add a piece of the week above, or pick a lift and log it.
+          </div>
+          <Btn kind="ghost" style={{ width: "100%", marginTop: 14 }} onClick={() => setPickingLift(true)}>
+            <Plus size={15} /> Pick a lift
+          </Btn>
+        </Card>
+      ) : sessionRows.length === 0 ? logger : (<>
         {sessionRows.map((d) => (
           <React.Fragment key={d.sl.id}>
             {d.grouped && d.first && (
@@ -8931,6 +8949,7 @@ function DayTrainer({ state, setState, sel, setSel, models, addExercise, updateE
       <LiftSheet open={pickingLift} onClose={() => setPickingLift(false)} state={state} models={models}
         sel={sel} unit={unit} todaySlots={sessionSlots}
         onPick={(name) => {
+          setPicked(true);
           // Standing in the gym and swapping a movement is a change to the plan,
           // not a detour from it — otherwise the calendar keeps asking for a lift
           // you have already decided against.
