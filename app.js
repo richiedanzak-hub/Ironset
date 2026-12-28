@@ -11816,7 +11816,7 @@ function TrainTab({
     weekday: "long",
     month: "short",
     day: "numeric"
-  }), weekNo >= 1 ? ` · week ${weekNo}` : ""), board && mode === "train" ? /*#__PURE__*/React.createElement(WeekBoard, {
+  }), weekNo >= 1 ? ` · week ${weekNo}` : ""), board && (mode === "train" || !past) ? /*#__PURE__*/React.createElement(WeekBoard, {
     state: state,
     board: board,
     onEdit: () => setWeekOpen(true),

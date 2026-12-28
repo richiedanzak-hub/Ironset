@@ -6661,7 +6661,9 @@ function TrainTab({ state, setState, setSel, sel: selLift, models, addExercise, 
           {weekNo >= 1 ? ` · week ${weekNo}` : ""}
         </SectionHead>
 
-      {board && mode === "train" ? (
+      {/* Ahead of today as well: choosing which day a piece of the week lands on
+          means being able to put it on tomorrow, not only on the day it is done. */}
+      {board && (mode === "train" || !past) ? (
         <WeekBoard state={state} board={board} onEdit={() => setWeekOpen(true)}
           onAdd={(e) => writeDay(day, slots.concat([poolSlot(e)]))} />
       ) : null}

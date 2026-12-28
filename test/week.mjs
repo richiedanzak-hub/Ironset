@@ -246,6 +246,10 @@ const SEED = (logged) => new Function(`
   say(slot && slot.val === 8 && slot.from === 'w1', 'and Add uses its numbers');
   const sheet = async () => { await tapLabel(p, 'Block options'); await tap(p, 'Change what the week owes you'); return body(p); };
   await tapLabel(p, 'Next week');
+  say(/THIS WEEK/i.test(await body(p)) && /2 @ RPE 9/.test(await body(p)), 'the board is there on days ahead too');
+  await addRow(p, 'Conventional Deadlift');
+  const ahead = (await store(p)).program.days, last = Object.keys(ahead).sort().pop();
+  say(ahead[last][0].val === 9 && ahead[last][0].from === 'w2', 'so work can be put on a day before it comes');
   say(/2 @ RPE 9/.test(await sheet()), 'next week opens on next week\'s numbers');
   await tapLabel(p, 'Conventional Deadlift, every week');
   const w = (await store(p)).program.week, k = Object.keys(w.weeks).sort();
