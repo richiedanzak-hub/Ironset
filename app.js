@@ -196,7 +196,7 @@ function loadState() {
           ...(p.settings || {})
         }
       };
-      if (st.program) st.program = migrateProgram(st.program);
+      if (st.program) st.program = alignWeeks(migrateProgram(st.program));
       /* "Which lifts get a card" and "which lifts make my total" were two settings
          asking one question — what are you actually working on — and answering it
          twice meant they could disagree. Whichever was set carries over. */
@@ -4917,6 +4917,75 @@ const withPool = (pr, dateStr, pool) => {
     week: w
   };
 };
+/* CHANGING ONE WEEK, OR THE REST OF THE BLOCK. The same piece of work keeps the same
+   id in every week's list, which is what lets a change made in one be carried to the
+   others. A block written with separate ids is lined up once, on the way in, by
+   counting: the second Bench of one week is the second Bench of the next. */
+function alignWeeks(pr) {
+  const w = pr && pr.week && pr.week.weeks;
+  if (!w) return pr;
+  const keys = Object.keys(w).sort(), first = w[keys[0]] || [], ids = new Set(first.map((e) => e.id));
+  let touched = false;
+  const out = {};
+  for (const k of keys) {
+    if (k === keys[0] || w[k].some((e) => ids.has(e.id))) {
+      out[k] = w[k];
+      continue;
+    }
+    const seen = {};
+    out[k] = w[k].map((e) => {
+      const n = seen[e.ex] = (seen[e.ex] || 0) + 1;
+      const twin = first.filter((x) => x.ex === e.ex)[n - 1];
+      return twin ? { ...e, id: twin.id } : e;
+    });
+    touched = true;
+  }
+  return touched ? { ...pr, week: { ...pr.week, weeks: out } } : pr;
+}
+const laterWeeks = (pr, dateStr) => ownWeek(pr, dateStr) ? Object.keys(pr.week.weeks).filter((k) => k > weekStartOf(dateStr)).sort() : [];
+const WEEK_FIELDS = ["times", "must", "metric", "mode", "sets", "reps", "val"];
+const WEEK_NUMBERS = ["sets", "reps", "val"];
+function weekDiff(was, now) {
+  const changed = [];
+  for (const e of now) {
+    const b = was.find((x) => x.id === e.id);
+    const keys = b ? WEEK_FIELDS.filter((k) => b[k] !== e[k]) : [];
+    if (keys.length) changed.push({ was: b, now: e, keys });
+  }
+  return {
+    changed,
+    added: now.filter((e) => !was.some((b) => b.id === e.id)),
+    gone: was.filter((b) => !now.some((e) => e.id === b.id))
+  };
+}
+/* A block climbs, so the same CHANGE is carried rather than the same number: half a
+   point off this week is half a point off each week after it, and week five is still
+   the heavy one. `exact` writes the number itself instead, for work that never moves.
+   Going from RPE to a percentage has no difference to carry, so that is written whole. */
+function carryChange(e, c, exact) {
+  const out = { ...e }, recast = c.keys.indexOf("mode") >= 0 || c.keys.indexOf("metric") >= 0;
+  for (const k of c.keys) if (WEEK_NUMBERS.indexOf(k) < 0) out[k] = c.now[k];
+  if (recast) {
+    out.reps = c.now.reps;
+    out.val = c.now.val;
+  }
+  for (const k of c.keys.filter((x) => WEEK_NUMBERS.indexOf(x) >= 0)) {
+    if (recast && k !== "sets") continue;
+    const v = exact ? c.now[k] : e[k] + (c.now[k] - c.was[k]);
+    out[k] = k === "sets" ? Math.max(1, Math.min(12, v)) : k === "reps" ? Math.max(1, Math.min(out.metric === "time" ? 900 : 30, v)) : clampVal(out.mode, v);
+  }
+  return out;
+}
+function spreadWeek(pr, dateStr, was, exact) {
+  const d = weekDiff(was, poolOf(pr, dateStr)), weeks = { ...(pr.week || {}).weeks || {} };
+  for (const k of laterWeeks(pr, dateStr)) {
+    weeks[k] = weeks[k].filter((e) => !d.gone.some((g) => g.id === e.id)).map((e) => {
+      const c = d.changed.find((x) => x.now.id === e.id);
+      return c ? carryChange(e, c, exact) : e;
+    }).concat(d.added.filter((a) => !weeks[k].some((e) => e.id === a.id)).map((a) => ({ ...a })));
+  }
+  return { ...pr, week: { ...pr.week, weeks } };
+}
 /* What a piece of work IS, which is its lift and the numbers against it. Two
    entries for the same lift are told apart by their prescription, so "squat,
    3x2 @ RPE 8.5" and "squat, 5x2 @ 60%" are two things without either of them
@@ -12183,6 +12252,7 @@ function TrainTab({
     program: program,
     dateStr: day,
     setPool: fn => setProgram(pr => withPool(pr, day, fn(poolOf(pr, day)))),
+    onSpread: (was, exact) => setProgram(pr => spreadWeek(pr, day, was, exact)),
     onPick: () => {
       setWeekOpen(false);
       setPicking({
@@ -13352,11 +13422,13 @@ function WeekSheet({
   program,
   dateStr,
   setPool,
+  onSpread,
   onPick,
   onOn,
   onOff
 }) {
   const [openId, setOpenId] = useState(null);
+  const [base, setBase] = useState(null);
   if (!open) return null;
   const pool = poolOf(program, dateStr),
     on = weekOn(program),
@@ -13366,7 +13438,32 @@ function WeekSheet({
     day: "numeric"
   });
   const dayCount = Object.keys(program && program.days || {}).length;
-  const patch = (id, p) => setPool(l => l.map(e => e.id === id ? {
+  const wk = weekStartOf(dateStr), later = laterWeeks(program, dateStr);
+  const from = base && base.wk === wk ? base.list : null;
+  const mark = () => {
+    if (!from) setBase({ wk, list: pool });
+  };
+  const change = (fn) => {
+    mark();
+    setPool(fn);
+  };
+  const diff = from && later.length ? weekDiff(from, pool) : null;
+  const said = diff ? [
+    ["Changed", diff.changed.map((c) => c.now.ex)],
+    ["Added", diff.added.map((e) => e.ex)],
+    ["Removed", diff.gone.map((e) => e.ex)]
+  ].filter(([, l]) => l.length).map(([t, l]) => t + " " + l.filter((x, i) => l.indexOf(x) === i).map(shortLift).join(", ")).join(". ") : "";
+  const one = diff && diff.changed.length === 1 && !diff.added.length && !diff.gone.length ? diff.changed[0] : null;
+  const preview = one ? later.map((k) => {
+    const e = program.week.weeks[k].find((x) => x.id === one.now.id);
+    return e ? dayStart(k).toLocaleDateString(void 0, { month: "short", day: "numeric" }) + ": " + slotSummary(carryChange(e, one, false)) : null;
+  }).filter(Boolean).join("  ·  ") : "";
+  const numbers = !!diff && diff.changed.some((c) => c.keys.some((k) => WEEK_NUMBERS.indexOf(k) >= 0));
+  const spread = (exact) => {
+    onSpread(from, exact);
+    setBase(null);
+  };
+  const patch = (id, p) => change(l => l.map(e => e.id === id ? {
     ...e,
     ...p
   } : e));
@@ -13463,7 +13560,7 @@ function WeekSheet({
         color: C.red
       }
     })), /*#__PURE__*/React.createElement("button", {
-      onClick: () => setPool(l => l.filter(x => x.id !== e.id)),
+      onClick: () => change(l => l.filter(x => x.id !== e.id)),
       "aria-label": "Remove " + e.ex,
       style: {
         background: "none",
@@ -13558,7 +13655,10 @@ function WeekSheet({
   };
   return /*#__PURE__*/React.createElement(Sheet, {
     open: open,
-    onClose: onClose,
+    onClose: () => {
+      setBase(null);
+      onClose();
+    },
     title: "Train by the week"
   }, !on ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
     style: {
@@ -13602,7 +13702,7 @@ function WeekSheet({
       lineHeight: 1.5,
       marginBottom: 6
     }
-  }, "Week of " + weekOf + ". This week has its own numbers, so changes here stay in it."), pool.map(row), !pool.length && /*#__PURE__*/React.createElement("div", {
+  }, "Week of " + weekOf + ". This week has its own numbers."), pool.map(row), !pool.length && /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: 13,
       color: C.faint,
@@ -13615,7 +13715,10 @@ function WeekSheet({
       width: "100%",
       marginTop: 12
     },
-    onClick: onPick
+    onClick: () => {
+      mark();
+      onPick();
+    }
   }, /*#__PURE__*/React.createElement(Plus, {
     size: 15
   }), " Add a movement"), /*#__PURE__*/React.createElement("div", {
@@ -13644,7 +13747,36 @@ function WeekSheet({
       lineHeight: 1.5,
       marginTop: 8
     }
-  }, "Your week is kept, and any day you emptied comes back if nothing has been put on it since.")));
+  }, "Your week is kept, and any day you emptied comes back if nothing has been put on it since."), said && /*#__PURE__*/React.createElement("div", { style: { position: "sticky", bottom: -18, zIndex: 2, background: C.bg2, paddingBottom: 14, paddingTop: 8 } }, /*#__PURE__*/React.createElement("div", { style: {
+    border: `1px solid ${tint(C.blue, 0.3)}`,
+    background: tint(C.blue, 0.07),
+    borderRadius: R.ctrl,
+    padding: "11px 13px"
+  } }, /*#__PURE__*/React.createElement("div", { style: { fontSize: 12, color: C.text, lineHeight: 1.5 } }, said + ". " + (later.length === 1 ? "1 later week" : later.length + " later weeks") + " in this block."), preview && /*#__PURE__*/React.createElement("div", { style: { fontFamily: MONO, fontSize: 10.5, color: C.muted, lineHeight: 1.6, marginTop: 4 } }, preview), /*#__PURE__*/React.createElement("div", { style: { display: "flex", gap: 8, marginTop: 9, flexWrap: "wrap" } }, /*#__PURE__*/React.createElement(
+    Btn,
+    {
+      kind: "primary",
+      style: { minHeight: 36, fontSize: 12, padding: "8px 14px" },
+      onClick: () => spread(false)
+    },
+    "Rest of the block"
+  ), /*#__PURE__*/React.createElement(
+    Btn,
+    {
+      kind: "ghost",
+      style: { minHeight: 36, fontSize: 12, padding: "8px 14px" },
+      onClick: () => setBase(null)
+    },
+    "This week only"
+  ), numbers && /*#__PURE__*/React.createElement("button", { onClick: () => spread(true), style: {
+    background: "none",
+    border: "none",
+    color: C.faint,
+    fontWeight: 700,
+    fontSize: 11,
+    cursor: "pointer",
+    padding: "8px 0"
+  } }, "Same numbers every week"))))));
 }
 
 /* ONE DAY, BEING TRAINED. The calendar above it owns which day that is; this
@@ -19840,7 +19972,10 @@ function SettingsSheet({
         settings: {
           ...DEFAULT.settings,
           ...(p.settings || {})
-        }
+        },
+        ...(p.program ? {
+          program: alignWeeks(p.program)
+        } : {})
       });
       onClose();
     } catch (e) {
