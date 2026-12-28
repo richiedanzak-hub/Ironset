@@ -323,4 +323,60 @@ const SEED = (logged) => new Function(`
   await b.close();
 }
 
+/* ---- 9. A top set and back-offs, written from the week ---- */
+{
+  const TOP = new Function(`
+    if (localStorage.getItem('lift-weight-suggester-v1')) return;
+    const key = (k) => { const y = new Date(); y.setDate(y.getDate() - ((y.getDay()+6)%7) + k);
+      return y.getFullYear()+'-'+String(y.getMonth()+1).padStart(2,'0')+'-'+String(y.getDate()).padStart(2,'0'); };
+    const e = (ex, sets, reps, val, bo) => ({ id:ex.slice(0,3), ex, times:1, must:true, metric:'reps', role:'main', sets, reps, mode:'rpe', val, bo, note:'' });
+    const bo = (sets, reps, val) => ({ sets, reps, mode:'rpe', val });
+    const wk = (v, b) => [e('Conventional Deadlift',1,2,v,b), e('Competition Bench',4,8,v-1,null), e('Lateral Raise',2,15,8,null)];
+    localStorage.setItem('lift-weight-suggester-v1', JSON.stringify({
+      exercises: { 'Conventional Deadlift': { name:'Conventional Deadlift', sets:[{id:'a',ts:Date.now()-9*864e5,weight:585,reps:2,rpe:8.5,backoff:false}] },
+        'Competition Bench': { name:'Competition Bench', sets:[] }, 'Lateral Raise': { name:'Lateral Raise', accessory:true, tick:true, sets:[] } },
+      bodyweight: [{ts:Date.now()-864e5,kg:125}], meet:{date:null,name:'',attempts:{}}, checkins:{}, clips:{}, ticks:{},
+      program: { name:'Wave', startDate:key(0), active:true, days:{}, week: { on:true, pool:[],
+        weeks: { [key(0)]:wk(8,bo(2,3,7)), [key(7)]:wk(8.5,bo(3,2,7.5)) } } },
+      settings:{unit:'lb',round:5,bar:45,inputMode:'rpe',sex:'male',trainingMode:'rpe',maxMode:'dynamic',
+        topPct:85,onboarded:true,tour:true,backoff:{sets:1,reps:5,rpe:8,level:'normal',pct:75,steps:[]}},
+    }));`);
+  const { b, p, errs } = await open(TOP);
+  await toTrain(p);
+  const weeks = async () => { const w = (await store(p)).program.week.weeks; return Object.keys(w).sort().map((k) => w[k]); };
+  const boOf = async (n) => (await weeks()).map((l) => { const x = l[n].bo; return x ? `${x.sets}x${x.reps}@${x.val}${x.mode === 'rpe' ? '' : x.mode}` : 'none'; }).join(' ');
+  const click = async (re) => { await p.evaluate((src) => { const rx = new RegExp(src);
+    [...document.querySelectorAll('button')].filter((x) => rx.test(x.textContent.trim())).pop().click(); }, re); await p.waitForTimeout(600); };
+  const step = async (name, up) => { await p.evaluate(([n, u]) => {
+    const lab = [...document.querySelectorAll('div')].filter((d) => d.textContent.trim() === n && !d.children.length).pop();
+    const bs = [...lab.parentElement.querySelectorAll('button')]; bs[u ? bs.length - 1 : 0].click(); }, [name, up]); await p.waitForTimeout(500); };
+  say(/2 @ RPE 8 \+ 2×3 @ RPE 7/.test(await body(p)), 'the board says the back-offs too');
+  await tapLabel(p, 'Block options'); await tap(p, 'Change what the week owes you');
+  await click('^Conventional Deadlift');
+  say(/After the top set/i.test(await body(p)) && /Remove back-offs/.test(await body(p)), 'a line opens onto its back-offs');
+  await step('Back-off reps', true); await step('Back-off sets', true);
+  say((await boOf(0)) === '3x4@7 3x2@7.5', 'they have their own sets and reps: ' + await boOf(0));
+  await tap(p, 'Rest of the block');
+  say((await boOf(0)) === '3x4@7 4x3@7.5', 'and the change carries, not the number: ' + await boOf(0));
+  await step('Back-off RPE', false);
+  const w0 = await weeks();
+  say(w0[0][0].bo.val === 6.5 && w0[0][0].val === 8, 'effort moves without touching the top set');
+  await tap(p, 'This week only');
+  await click('^Conventional Deadlift'); await click('^Competition Bench');
+  await tap(p, '+ Back-offs'); await tap(p, 'Rest of the block');
+  say((await boOf(1)) === '2x5@7 2x5@7' && (await weeks()).every((l) => l[1].sets === 1), 'back-offs can be added, and the first set becomes the top one');
+  await click('^Back-offs run on'); await click('^Conventional Deadlift');
+  say((await weeks())[0][1].bo.lift === 'Conventional Deadlift', 'or run on a different lift');
+  await tap(p, 'Same as above'); await tap(p, 'Remove back-offs'); await tap(p, 'Rest of the block');
+  say((await boOf(1)) === 'none none', 'and taken off again');
+  await click('^Competition Bench'); await click('^Lateral Raise');
+  say(!/After the top set/i.test(await body(p)), 'a lift you only tick off has none');
+  await tapLabel(p, 'Close');
+  await addRow(p, 'Conventional Deadlift');
+  const sl = Object.values((await store(p)).program.days).flat().pop();
+  say(sl && sl.bo && sl.bo.sets === 3 && sl.bo.reps === 4 && sl.bo.val === 6.5, 'and Add puts the whole prescription on the day');
+  if (errs.length) { F++; console.log('  ' + errs[0].slice(0, 200)); }
+  await b.close();
+}
+
 console.log(F ? 'FAILS ' + F : 'ALL PASS');

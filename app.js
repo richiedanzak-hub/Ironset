@@ -4943,13 +4943,13 @@ function alignWeeks(pr) {
   return touched ? { ...pr, week: { ...pr.week, weeks: out } } : pr;
 }
 const laterWeeks = (pr, dateStr) => ownWeek(pr, dateStr) ? Object.keys(pr.week.weeks).filter((k) => k > weekStartOf(dateStr)).sort() : [];
-const WEEK_FIELDS = ["times", "must", "metric", "mode", "sets", "reps", "val"];
+const WEEK_FIELDS = ["times", "must", "metric", "mode", "sets", "reps", "val", "bo"];
 const WEEK_NUMBERS = ["sets", "reps", "val"];
 function weekDiff(was, now) {
   const changed = [];
   for (const e of now) {
     const b = was.find((x) => x.id === e.id);
-    const keys = b ? WEEK_FIELDS.filter((k) => b[k] !== e[k]) : [];
+    const keys = b ? WEEK_FIELDS.filter((k) => k === "bo" ? JSON.stringify(b.bo || null) !== JSON.stringify(e.bo || null) : b[k] !== e[k]) : [];
     if (keys.length) changed.push({ was: b, now: e, keys });
   }
   return {
@@ -4958,13 +4958,31 @@ function weekDiff(was, now) {
     gone: was.filter((b) => !now.some((e) => e.id === b.id))
   };
 }
+// The work after the top set, said the same way everywhere the week is written down.
+const backoffTail = (e) => !e.bo || slotTimed(e) ? "" : ` + ${e.bo.sets}×${e.bo.reps} @ ${e.bo.mode === "pct" ? fmt(e.bo.val) + "%" : e.bo.mode === "rir" ? fmt(e.bo.val) + " RIR" : "RPE " + fmt(e.bo.val)}${e.bo.lift && e.bo.lift !== e.ex ? " · " + e.bo.lift : ""}`;
+/* Back-offs carry the same way: the change to their sets, reps and effort, not the
+   numbers. Giving a lift back-offs, or taking them off, is the whole of it. */
+function carryBackoff(e, c, exact) {
+  const b = c.now.bo, a = c.was.bo;
+  if (!b) return null;
+  if (!e.bo || !a) return e.bo && !exact ? e.bo : { ...b };
+  const out = { ...e.bo }, step = (k) => exact ? b[k] : e.bo[k] + (b[k] - a[k]);
+  if ((b.lift || null) !== (a.lift || null)) out.lift = b.lift || null;
+  if (b.sets !== a.sets) out.sets = Math.max(1, Math.min(8, step("sets")));
+  if (b.reps !== a.reps) out.reps = Math.max(1, Math.min(30, step("reps")));
+  if (b.mode !== a.mode) {
+    out.mode = b.mode;
+    out.val = b.val;
+  } else if (b.val !== a.val) out.val = e.bo.mode === b.mode ? clampVal(b.mode, step("val")) : e.bo.val;
+  return out;
+}
 /* A block climbs, so the same CHANGE is carried rather than the same number: half a
    point off this week is half a point off each week after it, and week five is still
    the heavy one. `exact` writes the number itself instead, for work that never moves.
    Going from RPE to a percentage has no difference to carry, so that is written whole. */
 function carryChange(e, c, exact) {
   const out = { ...e }, recast = c.keys.indexOf("mode") >= 0 || c.keys.indexOf("metric") >= 0;
-  for (const k of c.keys) if (WEEK_NUMBERS.indexOf(k) < 0) out[k] = c.now[k];
+  for (const k of c.keys) if (WEEK_NUMBERS.indexOf(k) < 0) out[k] = k === "bo" ? carryBackoff(e, c, exact) : c.now[k];
   if (recast) {
     out.reps = c.now.reps;
     out.val = c.now.val;
@@ -4974,6 +4992,7 @@ function carryChange(e, c, exact) {
     const v = exact ? c.now[k] : e[k] + (c.now[k] - c.was[k]);
     out[k] = k === "sets" ? Math.max(1, Math.min(12, v)) : k === "reps" ? Math.max(1, Math.min(out.metric === "time" ? 900 : 30, v)) : clampVal(out.mode, v);
   }
+  if (out.bo && !e.bo) out.sets = 1;
   return out;
 }
 function spreadWeek(pr, dateStr, was, exact) {
@@ -12081,6 +12100,15 @@ function TrainTab({
       if (picking.mode === "pool") {
         setProgram(pr => withPool(pr, day, poolOf(pr, day).concat([poolEntry(name)])));
         setWeekOpen(true);
+      } else if (picking.mode === "poolbo") {
+        setProgram(pr => withPool(pr, day, poolOf(pr, day).map(x => x.id === picking.id && x.bo ? {
+          ...x,
+          bo: {
+            ...x.bo,
+            lift: name === x.ex ? null : name
+          }
+        } : x)));
+        setWeekOpen(true);
       } else if (picking.mode === "swap") swapSlot(picking.id, name);else if (picking.mode === "bo") writeSlots(slots.map(x => x.id === picking.id ? {
         ...x,
         bo: {
@@ -12249,6 +12277,7 @@ function TrainTab({
   }), /*#__PURE__*/React.createElement(WeekSheet, {
     open: weekOpen,
     onClose: () => setWeekOpen(false),
+    state: state,
     program: program,
     dateStr: day,
     setPool: fn => setProgram(pr => withPool(pr, day, fn(poolOf(pr, day)))),
@@ -12257,6 +12286,13 @@ function TrainTab({
       setWeekOpen(false);
       setPicking({
         mode: "pool"
+      });
+    },
+    onPickBoLift: id => {
+      setWeekOpen(false);
+      setPicking({
+        mode: "poolbo",
+        id
       });
     }
     /* Switching on empties the days ahead and keeps them: nothing sits on a
@@ -13274,7 +13310,7 @@ function WeekBoard({
         color: C.muted,
         marginTop: 2
       }
-    }, slotSummary(r.e, state), (r.e.times || 1) > 1 ? ` · ${r.done} of ${r.e.times}` : "")), r.onToday ? /*#__PURE__*/React.createElement("span", {
+    }, slotSummary(r.e, state), backoffTail(r.e), (r.e.times || 1) > 1 ? ` · ${r.done} of ${r.e.times}` : "")), r.onToday ? /*#__PURE__*/React.createElement("span", {
       style: {
         fontFamily: MONO,
         fontSize: 10.5,
@@ -13416,27 +13452,12 @@ function WeekBoard({
 
 /* Writing the week: the lift, the numbers it is done with, and how many times.
    The same lift twice with different numbers is two pieces of work. */
-function WeekSheet({
-  open,
-  onClose,
-  program,
-  dateStr,
-  setPool,
-  onSpread,
-  onPick,
-  onOn,
-  onOff
-}) {
+function WeekSheet({ open, onClose, state, program, dateStr, setPool, onSpread, onPick, onPickBoLift, onOn, onOff }) {
   const [openId, setOpenId] = useState(null);
   const [base, setBase] = useState(null);
   if (!open) return null;
-  const pool = poolOf(program, dateStr),
-    on = weekOn(program),
-    own = !!ownWeek(program, dateStr);
-  const weekOf = dayStart(weekStartOf(dateStr)).toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric"
-  });
+  const pool = poolOf(program, dateStr), on = weekOn(program), own = !!ownWeek(program, dateStr);
+  const weekOf = dayStart(weekStartOf(dateStr)).toLocaleDateString(void 0, { month: "short", day: "numeric" });
   const dayCount = Object.keys(program && program.days || {}).length;
   const wk = weekStartOf(dateStr), later = laterWeeks(program, dateStr);
   const from = base && base.wk === wk ? base.list : null;
@@ -13454,300 +13475,201 @@ function WeekSheet({
     ["Removed", diff.gone.map((e) => e.ex)]
   ].filter(([, l]) => l.length).map(([t, l]) => t + " " + l.filter((x, i) => l.indexOf(x) === i).map(shortLift).join(", ")).join(". ") : "";
   const one = diff && diff.changed.length === 1 && !diff.added.length && !diff.gone.length ? diff.changed[0] : null;
+  const said1 = (e) => slotSummary(e) + backoffTail(e);
   const preview = one ? later.map((k) => {
     const e = program.week.weeks[k].find((x) => x.id === one.now.id);
-    return e ? dayStart(k).toLocaleDateString(void 0, { month: "short", day: "numeric" }) + ": " + slotSummary(carryChange(e, one, false)) : null;
+    return e ? dayStart(k).toLocaleDateString(void 0, { month: "short", day: "numeric" }) + ": " + said1(carryChange(e, one, false)) : null;
   }).filter(Boolean).join("  ·  ") : "";
-  const numbers = !!diff && diff.changed.some((c) => c.keys.some((k) => WEEK_NUMBERS.indexOf(k) >= 0));
+  const numbers = !!diff && diff.changed.some((c) => c.keys.some((k) => WEEK_NUMBERS.indexOf(k) >= 0 || k === "bo" && c.was.bo && c.now.bo));
   const spread = (exact) => {
     onSpread(from, exact);
     setBase(null);
   };
-  const patch = (id, p) => change(l => l.map(e => e.id === id ? {
-    ...e,
-    ...p
-  } : e));
-  const row = e => {
-    const timed = slotTimed(e),
-      shut = openId !== e.id;
+  const patch = (id, p) => change((l) => l.map((e) => e.id === id ? { ...e, ...p } : e));
+  const row = (e) => {
+    const timed = slotTimed(e), shut = openId !== e.id;
     const rungs = e.mode === "rpe" || e.mode === "rir" ? effortRungs(e.mode) : null;
-    const lim = e.mode === "pct" ? {
-      step: 2.5,
-      min: 30,
-      max: 105
-    } : {
-      step: 1,
-      min: 1,
-      max: 10
-    };
-    return /*#__PURE__*/React.createElement("div", {
-      key: e.id,
-      style: {
-        borderTop: `1px solid ${C.line}`
-      }
-    }, /*#__PURE__*/React.createElement("div", {
-      style: {
-        display: "flex",
-        alignItems: "center",
-        gap: 9,
-        padding: "9px 0"
-      }
-    }, /*#__PURE__*/React.createElement("button", {
-      onClick: () => setOpenId(shut ? e.id : null),
-      style: {
-        minWidth: 0,
-        flex: 1,
-        background: "none",
-        border: "none",
-        padding: 0,
-        textAlign: "left",
-        color: C.text,
-        cursor: "pointer",
-        WebkitTapHighlightColor: "transparent"
-      }
-    }, /*#__PURE__*/React.createElement("span", {
-      style: {
-        display: "block",
-        fontWeight: 700,
-        fontSize: 13,
-        overflow: "hidden",
-        textOverflow: "ellipsis",
-        whiteSpace: "nowrap"
-      }
-    }, e.ex), /*#__PURE__*/React.createElement("span", {
-      style: {
-        display: "block",
-        fontFamily: MONO,
-        fontSize: 10.5,
-        color: C.muted,
-        marginTop: 2
-      }
-    }, slotSummary(e))), /*#__PURE__*/React.createElement(Stepper, {
-      compact: true,
-      value: e.times || 1,
-      min: 1,
-      max: 7,
-      onChange: v => patch(e.id, {
-        times: v
-      })
-    }), /*#__PURE__*/React.createElement("button", {
-      onClick: () => patch(e.id, {
-        must: e.must === false
-      }),
-      "aria-pressed": e.must !== false,
-      "aria-label": e.ex + (e.must === false ? ", only if there is time" : ", every week"),
-      style: {
-        width: 34,
-        height: 32,
-        borderRadius: 9,
-        flexShrink: 0,
-        cursor: "pointer",
-        padding: 0,
-        display: "grid",
-        placeItems: "center",
-        WebkitTapHighlightColor: "transparent",
-        border: `1px solid ${e.must === false ? C.line : "transparent"}`,
-        background: e.must === false ? "rgba(255,255,255,0.03)" : tint(C.red, 0.22)
-      }
-    }, e.must === false ? /*#__PURE__*/React.createElement(Zap, {
-      size: 13,
-      style: {
-        color: C.faint
-      }
-    }) : /*#__PURE__*/React.createElement(Check, {
-      size: 14,
-      style: {
-        color: C.red
-      }
-    })), /*#__PURE__*/React.createElement("button", {
-      onClick: () => change(l => l.filter(x => x.id !== e.id)),
-      "aria-label": "Remove " + e.ex,
-      style: {
-        background: "none",
-        border: "none",
-        color: C.faint,
-        cursor: "pointer",
-        padding: 4,
-        flexShrink: 0
-      }
-    }, /*#__PURE__*/React.createElement(X, {
-      size: 14
-    }))), !shut && /*#__PURE__*/React.createElement("div", {
-      style: {
-        padding: "2px 0 13px"
-      }
-    }, /*#__PURE__*/React.createElement(Segmented, {
-      value: timed ? "time" : e.mode,
-      onChange: m => patch(e.id, m === "time" ? {
-        metric: "time",
-        reps: 45
-      } : {
-        metric: "reps",
-        mode: m,
-        reps: e.metric === "time" ? 5 : e.reps,
-        val: m === "pct" ? 75 : m === "rir" ? 2 : 8
-      }),
-      options: MODES.map(m => ({
-        value: m.v,
-        label: m.t
-      })).concat([{
-        value: "time",
-        label: "Time"
-      }])
-    }), /*#__PURE__*/React.createElement("div", {
-      style: {
-        display: "flex",
-        gap: 12,
-        flexWrap: "wrap",
-        alignItems: "flex-end",
-        marginTop: 11
-      }
-    }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
-      style: {
-        fontSize: 10.5,
-        color: C.muted,
-        marginBottom: 5,
-        fontWeight: 700
-      }
-    }, "Sets"), /*#__PURE__*/React.createElement(Stepper, {
-      compact: true,
-      value: e.sets,
-      min: 1,
-      max: 12,
-      onChange: v => patch(e.id, {
-        sets: v
-      })
-    })), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
-      style: {
-        fontSize: 10.5,
-        color: C.muted,
-        marginBottom: 5,
-        fontWeight: 700
-      }
-    }, timed ? "Seconds" : "Reps"), /*#__PURE__*/React.createElement(Stepper, {
-      compact: true,
-      value: e.reps,
-      step: timed ? 5 : 1,
-      min: timed ? 5 : 1,
-      max: timed ? 900 : 30,
-      onChange: v => patch(e.id, {
-        reps: v
-      })
-    })), !timed && /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
-      style: {
-        fontSize: 10.5,
-        color: C.muted,
-        marginBottom: 5,
-        fontWeight: 700
-      }
-    }, e.mode === "pct" ? "% of max" : e.mode.toUpperCase()), /*#__PURE__*/React.createElement(Stepper, {
-      compact: true,
-      value: e.val,
-      step: lim.step,
-      min: lim.min,
-      max: lim.max,
-      rungs: rungs,
-      format: rungs ? v => effortDigits(v, e.mode) : null,
-      onChange: v => patch(e.id, {
-        val: v
-      })
-    })))));
-  };
-  return /*#__PURE__*/React.createElement(Sheet, {
-    open: open,
-    onClose: () => {
-      setBase(null);
-      onClose();
-    },
-    title: "Train by the week"
-  }, !on ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 13,
-      color: C.muted,
-      lineHeight: 1.6,
-      marginBottom: 14
-    }
-  }, "A block says what you do and when. This keeps the what and leaves the when to you: a list of work the week owes you, each piece with its own sets, reps and effort. Every day starts empty and you put on it what you are actually doing."), /*#__PURE__*/React.createElement(Btn, {
-    kind: "primary",
-    style: {
-      width: "100%",
-      minHeight: 46
-    },
-    disabled: !dayCount,
-    onClick: () => onOn(true)
-  }, "Build it from this block"), /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 11.5,
-      color: C.faint,
-      lineHeight: 1.5,
-      margin: "9px 0 14px"
-    }
-  }, dayCount ? "Takes the fullest week of your block: every piece of work in it, its numbers, and how often it comes up. The days ahead are emptied and kept, so going back to fixed days restores them." : "Nothing is planned yet, so there is nothing to read a week off. Start empty and add the work yourself."), /*#__PURE__*/React.createElement(Btn, {
-    kind: "ghost",
-    style: {
-      width: "100%"
-    },
-    onClick: () => onOn(false)
-  }, "Start an empty week")) : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 12.5,
-      color: C.muted,
-      lineHeight: 1.55,
-      marginBottom: 6
-    }
-  }, "Tap a line to set its sets, reps and effort. The tick means every week; the lightning means only if there is time. The number beside it is how many times a week."), own && /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 11.5,
-      color: C.faint,
-      lineHeight: 1.5,
-      marginBottom: 6
-    }
-  }, "Week of " + weekOf + ". This week has its own numbers."), pool.map(row), !pool.length && /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 13,
-      color: C.faint,
-      padding: "16px 0",
-      textAlign: "center"
-    }
-  }, "Nothing in the week yet."), /*#__PURE__*/React.createElement(Btn, {
-    kind: "solid",
-    style: {
-      width: "100%",
-      marginTop: 12
-    },
-    onClick: () => {
-      mark();
-      onPick();
-    }
-  }, /*#__PURE__*/React.createElement(Plus, {
-    size: 15
-  }), " Add a movement"), /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 11,
-      color: C.faint,
-      lineHeight: 1.5,
-      marginTop: 8
-    }
-  }, "The same lift twice with different numbers is two pieces of work \u2014 add it again and give it its own sets, reps and effort."), /*#__PURE__*/React.createElement("button", {
-    onClick: onOff,
-    style: {
+    const lim = e.mode === "pct" ? { step: 2.5, min: 30, max: 105 } : { step: 1, min: 1, max: 10 };
+    return /*#__PURE__*/React.createElement("div", { key: e.id, style: { borderTop: `1px solid ${C.line}` } }, /*#__PURE__*/React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 9, padding: "9px 0" } }, /*#__PURE__*/React.createElement("button", { onClick: () => setOpenId(shut ? e.id : null), style: {
+      minWidth: 0,
+      flex: 1,
       background: "none",
       border: "none",
-      color: C.faint,
-      fontWeight: 700,
-      fontSize: 11.5,
+      padding: 0,
+      textAlign: "left",
+      color: C.text,
       cursor: "pointer",
-      padding: "16px 0 0",
-      width: "100%"
-    }
-  }, "Back to fixed days"), /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 11,
+      WebkitTapHighlightColor: "transparent"
+    } }, /*#__PURE__*/React.createElement("span", { style: {
+      display: "block",
+      fontWeight: 700,
+      fontSize: 13,
+      overflow: "hidden",
+      textOverflow: "ellipsis",
+      whiteSpace: "nowrap"
+    } }, e.ex), /*#__PURE__*/React.createElement("span", { style: { display: "block", fontFamily: MONO, fontSize: 10.5, color: C.muted, marginTop: 2 } }, said1(e))), /*#__PURE__*/React.createElement(Stepper, { compact: true, value: e.times || 1, min: 1, max: 7, onChange: (v) => patch(e.id, { times: v }) }), /*#__PURE__*/React.createElement(
+      "button",
+      {
+        onClick: () => patch(e.id, { must: e.must === false }),
+        "aria-pressed": e.must !== false,
+        "aria-label": e.ex + (e.must === false ? ", only if there is time" : ", every week"),
+        style: {
+          width: 34,
+          height: 32,
+          borderRadius: 9,
+          flexShrink: 0,
+          cursor: "pointer",
+          padding: 0,
+          display: "grid",
+          placeItems: "center",
+          WebkitTapHighlightColor: "transparent",
+          border: `1px solid ${e.must === false ? C.line : "transparent"}`,
+          background: e.must === false ? "rgba(255,255,255,0.03)" : tint(C.red, 0.22)
+        }
+      },
+      e.must === false ? /*#__PURE__*/React.createElement(Zap, { size: 13, style: { color: C.faint } }) : /*#__PURE__*/React.createElement(Check, { size: 14, style: { color: C.red } })
+    ), /*#__PURE__*/React.createElement(
+      "button",
+      {
+        onClick: () => change((l) => l.filter((x) => x.id !== e.id)),
+        "aria-label": "Remove " + e.ex,
+        style: { background: "none", border: "none", color: C.faint, cursor: "pointer", padding: 4, flexShrink: 0 }
+      },
+      /*#__PURE__*/React.createElement(X, { size: 14 })
+    )), !shut && /*#__PURE__*/React.createElement("div", { style: { padding: "2px 0 13px" } }, /*#__PURE__*/React.createElement(
+      Segmented,
+      {
+        value: timed ? "time" : e.mode,
+        onChange: (m) => patch(e.id, m === "time" ? { metric: "time", reps: 45, bo: null } : {
+          metric: "reps",
+          mode: m,
+          reps: e.metric === "time" ? 5 : e.reps,
+          val: m === "pct" ? 75 : m === "rir" ? 2 : 8
+        }),
+        options: MODES.map((m) => ({ value: m.v, label: m.t })).concat([{ value: "time", label: "Time" }])
+      }
+    ), /*#__PURE__*/React.createElement("div", { style: { display: "flex", gap: 12, flexWrap: "wrap", alignItems: "flex-end", marginTop: 11 } }, (!e.bo || timed) && /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", { style: { fontSize: 10.5, color: C.muted, marginBottom: 5, fontWeight: 700 } }, "Sets"), /*#__PURE__*/React.createElement(Stepper, { compact: true, value: e.sets, min: 1, max: 12, onChange: (v) => patch(e.id, { sets: v }) })), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", { style: { fontSize: 10.5, color: C.muted, marginBottom: 5, fontWeight: 700 } }, timed ? "Seconds" : "Reps"), /*#__PURE__*/React.createElement(
+      Stepper,
+      {
+        compact: true,
+        value: e.reps,
+        step: timed ? 5 : 1,
+        min: timed ? 5 : 1,
+        max: timed ? 900 : 30,
+        onChange: (v) => patch(e.id, { reps: v })
+      }
+    )), !timed && /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", { style: { fontSize: 10.5, color: C.muted, marginBottom: 5, fontWeight: 700 } }, e.mode === "pct" ? "% of max" : e.mode.toUpperCase()), /*#__PURE__*/React.createElement(
+      Stepper,
+      {
+        compact: true,
+        value: e.val,
+        step: lim.step,
+        min: lim.min,
+        max: lim.max,
+        rungs,
+        format: rungs ? (v) => effortDigits(v, e.mode) : null,
+        onChange: (v) => patch(e.id, { val: v })
+      }
+    ))), !timed && !isTickOnly(e.ex, state) && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", { style: {
+      ...label,
+      fontSize: 9,
       color: C.faint,
-      lineHeight: 1.5,
-      marginTop: 8
-    }
-  }, "Your week is kept, and any day you emptied comes back if nothing has been put on it since."), said && /*#__PURE__*/React.createElement("div", { style: { position: "sticky", bottom: -18, zIndex: 2, background: C.bg2, paddingBottom: 14, paddingTop: 8 } }, /*#__PURE__*/React.createElement("div", { style: {
+      marginTop: 15,
+      display: "flex",
+      justifyContent: "space-between",
+      alignItems: "center"
+    } }, /*#__PURE__*/React.createElement("span", null, "After the top set"), /*#__PURE__*/React.createElement(
+      "button",
+      {
+        onClick: () => patch(e.id, e.bo ? { bo: null } : { sets: 1, bo: {
+          sets: 2,
+          reps: 5,
+          mode: e.mode,
+          val: e.mode === "pct" ? 70 : e.mode === "rir" ? 3 : 7
+        } }),
+        style: {
+          background: "none",
+          border: "none",
+          color: C.red,
+          fontWeight: 800,
+          fontSize: 11,
+          cursor: "pointer",
+          padding: "4px 0",
+          letterSpacing: "0.04em"
+        }
+      },
+      e.bo ? "Remove back-offs" : "+ Back-offs"
+    )), e.bo && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", { style: { marginTop: 9 } }, /*#__PURE__*/React.createElement(
+      Segmented,
+      {
+        value: e.bo.mode,
+        onChange: (m) => patch(e.id, { bo: {
+          ...e.bo,
+          mode: m,
+          val: m === "pct" ? 70 : m === "rir" ? 3 : 7
+        } }),
+        options: MODES.map((m) => ({ value: m.v, label: m.t }))
+      }
+    )), /*#__PURE__*/React.createElement("div", { style: { display: "flex", gap: 12, flexWrap: "wrap", marginTop: 11, alignItems: "flex-end" } }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", { style: { fontSize: 10.5, color: C.muted, marginBottom: 5, fontWeight: 700 } }, "Back-off sets"), /*#__PURE__*/React.createElement(Stepper, { compact: true, value: e.bo.sets, min: 1, max: 8, onChange: (v) => patch(e.id, { bo: { ...e.bo, sets: v } }) })), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", { style: { fontSize: 10.5, color: C.muted, marginBottom: 5, fontWeight: 700 } }, "Back-off reps"), /*#__PURE__*/React.createElement(Stepper, { compact: true, value: e.bo.reps, min: 1, max: 30, onChange: (v) => patch(e.id, { bo: { ...e.bo, reps: v } }) })), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", { style: { fontSize: 10.5, color: C.muted, marginBottom: 5, fontWeight: 700 } }, "Back-off " + (e.bo.mode === "pct" ? "%" : e.bo.mode.toUpperCase())), /*#__PURE__*/React.createElement(
+      Stepper,
+      {
+        compact: true,
+        value: e.bo.val,
+        step: 2.5,
+        min: 30,
+        max: 105,
+        rungs: e.bo.mode === "pct" ? null : effortRungs(e.bo.mode),
+        format: e.bo.mode === "pct" ? null : (v) => effortDigits(v, e.bo.mode),
+        onChange: (v) => patch(e.id, { bo: { ...e.bo, val: v } })
+      }
+    ))), /*#__PURE__*/React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 10, marginTop: 11 } }, /*#__PURE__*/React.createElement("button", { onClick: () => {
+      mark();
+      onPickBoLift(e.id);
+    }, style: {
+      minWidth: 0,
+      background: "none",
+      border: "none",
+      padding: "4px 0",
+      color: C.muted,
+      fontSize: 11.5,
+      fontWeight: 700,
+      cursor: "pointer",
+      textAlign: "left"
+    } }, "Back-offs run on " + (e.bo.lift || e.ex) + " ›"), e.bo.lift && e.bo.lift !== e.ex && /*#__PURE__*/React.createElement("button", { onClick: () => patch(e.id, { bo: { ...e.bo, lift: null } }), style: {
+      background: "none",
+      border: "none",
+      color: C.red,
+      fontWeight: 800,
+      fontSize: 11,
+      cursor: "pointer",
+      padding: "4px 0"
+    } }, "Same as above"))))));
+  };
+  return /*#__PURE__*/React.createElement(Sheet, { open, onClose: () => {
+    setBase(null);
+    onClose();
+  }, title: "Train by the week" }, !on ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", { style: { fontSize: 13, color: C.muted, lineHeight: 1.6, marginBottom: 14 } }, "A block says what you do and when. This keeps the what and leaves the when to you: a list of work the week owes you, each piece with its own sets, reps and effort. Every day starts empty and you put on it what you are actually doing."), /*#__PURE__*/React.createElement(
+    Btn,
+    {
+      kind: "primary",
+      style: { width: "100%", minHeight: 46 },
+      disabled: !dayCount,
+      onClick: () => onOn(true)
+    },
+    "Build it from this block"
+  ), /*#__PURE__*/React.createElement("div", { style: { fontSize: 11.5, color: C.faint, lineHeight: 1.5, margin: "9px 0 14px" } }, dayCount ? "Takes the fullest week of your block: every piece of work in it, its numbers, and how often it comes up. The days ahead are emptied and kept, so going back to fixed days restores them." : "Nothing is planned yet, so there is nothing to read a week off. Start empty and add the work yourself."), /*#__PURE__*/React.createElement(Btn, { kind: "ghost", style: { width: "100%" }, onClick: () => onOn(false) }, "Start an empty week")) : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", { style: { fontSize: 12.5, color: C.muted, lineHeight: 1.55, marginBottom: 6 } }, "Tap a line to set its sets, reps and effort. The tick means every week; the lightning means only if there is time. The number beside it is how many times a week."), own && /*#__PURE__*/React.createElement("div", { style: { fontSize: 11.5, color: C.faint, lineHeight: 1.5, marginBottom: 6 } }, "Week of " + weekOf + ". This week has its own numbers."), pool.map(row), !pool.length && /*#__PURE__*/React.createElement("div", { style: { fontSize: 13, color: C.faint, padding: "16px 0", textAlign: "center" } }, "Nothing in the week yet."), /*#__PURE__*/React.createElement(Btn, { kind: "solid", style: { width: "100%", marginTop: 12 }, onClick: () => {
+    mark();
+    onPick();
+  } }, /*#__PURE__*/React.createElement(Plus, { size: 15 }), " Add a movement"), /*#__PURE__*/React.createElement("div", { style: { fontSize: 11, color: C.faint, lineHeight: 1.5, marginTop: 8 } }, "The same lift twice with different numbers is two pieces of work — add it again and give it its own sets, reps and effort."), /*#__PURE__*/React.createElement("button", { onClick: onOff, style: {
+    background: "none",
+    border: "none",
+    color: C.faint,
+    fontWeight: 700,
+    fontSize: 11.5,
+    cursor: "pointer",
+    padding: "16px 0 0",
+    width: "100%"
+  } }, "Back to fixed days"), /*#__PURE__*/React.createElement("div", { style: { fontSize: 11, color: C.faint, lineHeight: 1.5, marginTop: 8 } }, "Your week is kept, and any day you emptied comes back if nothing has been put on it since."), said && /*#__PURE__*/React.createElement("div", { style: { position: "sticky", bottom: -18, zIndex: 2, background: C.bg2, paddingBottom: 14, paddingTop: 8 } }, /*#__PURE__*/React.createElement("div", { style: {
     border: `1px solid ${tint(C.blue, 0.3)}`,
     background: tint(C.blue, 0.07),
     borderRadius: R.ctrl,
