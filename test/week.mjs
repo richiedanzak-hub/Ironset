@@ -220,4 +220,44 @@ const SEED = (logged) => new Function(`
   await b.close();
 }
 
+/* ---- 7. A week can carry its own numbers, and the date picks which list is live ---- */
+{
+  const WEEKS = new Function(`
+    const key = (k) => { const y = new Date(); y.setDate(y.getDate() - ((y.getDay()+6)%7) + k);
+      return y.getFullYear()+'-'+String(y.getMonth()+1).padStart(2,'0')+'-'+String(y.getDate()).padStart(2,'0'); };
+    const e = (id, val) => ({ id, ex:'Conventional Deadlift', times:1, must:true, metric:'reps', role:'main',
+      sets:1, reps:2, mode:'rpe', val, bo:null, note:'' });
+    if (localStorage.getItem('lift-weight-suggester-v1')) return;
+    localStorage.setItem('lift-weight-suggester-v1', JSON.stringify({
+      exercises: { 'Conventional Deadlift': { name:'Conventional Deadlift',
+        sets:[{id:'a',ts:Date.now()-30*864e5,weight:585,reps:2,rpe:8.5,backoff:false}] } },
+      bodyweight: [{ts:Date.now()-864e5,kg:125}], meet:{date:null,name:'',attempts:{}}, checkins:{}, clips:{}, ticks:{},
+      program: { name:'Wave', startDate:key(0), active:true, days:{}, week: { on:true, pool:[e('p',6)],
+        weeks: { [key(0)]:[e('w1',8)], [key(7)]:[e('w2',9)] } } },
+      settings:{unit:'lb',round:5,bar:45,inputMode:'rpe',sex:'male',trainingMode:'rpe',maxMode:'dynamic',
+        topPct:85,onboarded:true,tour:true,backoff:{sets:1,reps:5,rpe:8,level:'normal',pct:75,steps:[]}},
+    }));`);
+  const { b, p, errs } = await open(WEEKS);
+  await toTrain(p);
+  const t = await body(p);
+  say(/2 @ RPE 8(?!\.)/.test(t) && !/2 @ RPE [69]/.test(t), 'this week shows its own list');
+  await addRow(p, 'Conventional Deadlift');
+  const slot = Object.values((await store(p)).program.days).flat().pop();
+  say(slot && slot.val === 8 && slot.from === 'w1', 'and Add uses its numbers');
+  const sheet = async () => { await tapLabel(p, 'Block options'); await tap(p, 'Change what the week owes you'); return body(p); };
+  await tapLabel(p, 'Next week');
+  say(/2 @ RPE 9/.test(await sheet()), 'next week opens on next week\'s numbers');
+  await tapLabel(p, 'Conventional Deadlift, every week');
+  const w = (await store(p)).program.week, k = Object.keys(w.weeks).sort();
+  say(w.weeks[k[1]][0].must === false && w.weeks[k[0]][0].must === true && w.pool[0].must === true,
+    'editing it changes that week alone');
+  await tapLabel(p, 'Close');
+  await tapLabel(p, 'Next week');
+  say(/2 @ RPE 6/.test(await sheet()), 'a week with no list of its own falls back to the repeating one');
+  await tap(p, 'Back to fixed days');
+  say(Object.keys((await store(p)).program.week.weeks || {}).length === 2, 'switching off keeps the lists');
+  if (errs.length) { F++; console.log('  ' + errs[0].slice(0, 200)); }
+  await b.close();
+}
+
 console.log(F ? 'FAILS ' + F : 'ALL PASS');

@@ -4893,7 +4893,30 @@ function slotsFor(program, dateStr) {
    slot on today's date, with the sets, reps and effort it would have had, and
    every load still comes from the same estimator. */
 const weekOn = pr => !!(pr && pr.week && pr.week.on);
-const poolOf = pr => pr && pr.week && pr.week.pool || [];
+/* A block progresses, so the numbers can change while the way you train does not:
+   `week.weeks` holds a list per week, keyed by its Monday, and any week without
+   one of its own uses `pool`, the list that repeats. The date picks between them,
+   so nothing has to be switched over on a Monday morning. */
+const ownWeek = (pr, dateStr) => {
+  const w = pr && pr.week && pr.week.weeks;
+  return w && w[weekStartOf(dateStr)] || null;
+};
+const poolOf = (pr, dateStr) => ownWeek(pr, dateStr) || pr && pr.week && pr.week.pool || [];
+// Editing goes back where it was read from: that week's own list, or the repeating one.
+const withPool = (pr, dateStr, pool) => {
+  const w = {
+    ...(pr.week || {}),
+    on: true
+  };
+  if (ownWeek(pr, dateStr)) w.weeks = {
+    ...w.weeks,
+    [weekStartOf(dateStr)]: pool
+  };else w.pool = pool;
+  return {
+    ...pr,
+    week: w
+  };
+};
 /* What a piece of work IS, which is its lift and the numbers against it. Two
    entries for the same lift are told apart by their prescription, so "squat,
    3x2 @ RPE 8.5" and "squat, 5x2 @ 60%" are two things without either of them
@@ -4937,7 +4960,7 @@ const poolSlot = e => ({
    done, and whether it is already sitting on the day you are looking at. */
 function weekBoard(state, dateStr) {
   const pr = state.program || {},
-    pool = poolOf(pr),
+    pool = poolOf(pr, dateStr),
     days = weekDates(dateStr);
   const rows = pool.map(e => ({
     e,
@@ -11987,14 +12010,7 @@ function TrainTab({
     onPick: name => {
       if (!picking) return;
       if (picking.mode === "pool") {
-        setProgram(pr => ({
-          ...pr,
-          week: {
-            ...(pr.week || {}),
-            on: true,
-            pool: poolOf(pr).concat([poolEntry(name)])
-          }
-        }));
+        setProgram(pr => withPool(pr, day, poolOf(pr, day).concat([poolEntry(name)])));
         setWeekOpen(true);
       } else if (picking.mode === "swap") swapSlot(picking.id, name);else if (picking.mode === "bo") writeSlots(slots.map(x => x.id === picking.id ? {
         ...x,
@@ -12165,14 +12181,8 @@ function TrainTab({
     open: weekOpen,
     onClose: () => setWeekOpen(false),
     program: program,
-    setPool: fn => setProgram(pr => ({
-      ...pr,
-      week: {
-        ...(pr.week || {}),
-        on: true,
-        pool: fn(poolOf(pr))
-      }
-    })),
+    dateStr: day,
+    setPool: fn => setProgram(pr => withPool(pr, day, fn(poolOf(pr, day)))),
     onPick: () => {
       setWeekOpen(false);
       setPicking({
@@ -12187,9 +12197,10 @@ function TrainTab({
         ...pr,
         days: split.days,
         week: {
+          ...(fromBlock ? {} : pr.week || {}),
           on: true,
           parked: split.parked,
-          pool: fromBlock ? poolFromDays(pr.days || {}) : poolOf(pr)
+          pool: fromBlock ? poolFromDays(pr.days || {}) : (pr.week || {}).pool || []
         }
       };
     }),
@@ -13339,6 +13350,7 @@ function WeekSheet({
   open,
   onClose,
   program,
+  dateStr,
   setPool,
   onPick,
   onOn,
@@ -13346,8 +13358,13 @@ function WeekSheet({
 }) {
   const [openId, setOpenId] = useState(null);
   if (!open) return null;
-  const pool = poolOf(program),
-    on = weekOn(program);
+  const pool = poolOf(program, dateStr),
+    on = weekOn(program),
+    own = !!ownWeek(program, dateStr);
+  const weekOf = dayStart(weekStartOf(dateStr)).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric"
+  });
   const dayCount = Object.keys(program && program.days || {}).length;
   const patch = (id, p) => setPool(l => l.map(e => e.id === id ? {
     ...e,
@@ -13578,7 +13595,14 @@ function WeekSheet({
       lineHeight: 1.55,
       marginBottom: 6
     }
-  }, "Tap a line to set its sets, reps and effort. The tick means every week; the lightning means only if there is time. The number beside it is how many times a week."), pool.map(row), !pool.length && /*#__PURE__*/React.createElement("div", {
+  }, "Tap a line to set its sets, reps and effort. The tick means every week; the lightning means only if there is time. The number beside it is how many times a week."), own && /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 11.5,
+      color: C.faint,
+      lineHeight: 1.5,
+      marginBottom: 6
+    }
+  }, "Week of " + weekOf + ". This week has its own numbers, so changes here stay in it."), pool.map(row), !pool.length && /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: 13,
       color: C.faint,

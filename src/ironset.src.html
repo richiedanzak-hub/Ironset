@@ -3108,7 +3108,22 @@ function slotsFor(program, dateStr) {
    slot on today's date, with the sets, reps and effort it would have had, and
    every load still comes from the same estimator. */
 const weekOn = (pr) => !!(pr && pr.week && pr.week.on);
-const poolOf = (pr) => ((pr && pr.week && pr.week.pool) || []);
+/* A block progresses, so the numbers can change while the way you train does not:
+   `week.weeks` holds a list per week, keyed by its Monday, and any week without
+   one of its own uses `pool`, the list that repeats. The date picks between them,
+   so nothing has to be switched over on a Monday morning. */
+const ownWeek = (pr, dateStr) => {
+  const w = pr && pr.week && pr.week.weeks;
+  return (w && w[weekStartOf(dateStr)]) || null;
+};
+const poolOf = (pr, dateStr) => ownWeek(pr, dateStr) || ((pr && pr.week && pr.week.pool) || []);
+// Editing goes back where it was read from: that week's own list, or the repeating one.
+const withPool = (pr, dateStr, pool) => {
+  const w = { ...(pr.week || {}), on: true };
+  if (ownWeek(pr, dateStr)) w.weeks = { ...w.weeks, [weekStartOf(dateStr)]: pool };
+  else w.pool = pool;
+  return { ...pr, week: w };
+};
 /* What a piece of work IS, which is its lift and the numbers against it. Two
    entries for the same lift are told apart by their prescription, so "squat,
    3x2 @ RPE 8.5" and "squat, 5x2 @ 60%" are two things without either of them
@@ -3127,7 +3142,7 @@ const poolSlot = (e) => ({ ...newSlot(e.ex), metric: e.metric || "reps", role: e
 /* Where the week stands: for each thing you owe it, how many times it has been
    done, and whether it is already sitting on the day you are looking at. */
 function weekBoard(state, dateStr) {
-  const pr = state.program || {}, pool = poolOf(pr), days = weekDates(dateStr);
+  const pr = state.program || {}, pool = poolOf(pr, dateStr), days = weekDates(dateStr);
   const rows = pool.map((e) => ({ e, done: 0, onToday: false, on: [], did: [] }));
   const byId = {};
   rows.forEach((r) => { byId[r.e.id] = r; });
@@ -6735,8 +6750,7 @@ function TrainTab({ state, setState, setSel, sel: selLift, models, addExercise, 
         onPick={(name) => {
           if (!picking) return;
           if (picking.mode === "pool") {
-            setProgram((pr) => ({ ...pr, week: { ...(pr.week || {}), on: true,
-              pool: poolOf(pr).concat([poolEntry(name)]) } }));
+            setProgram((pr) => withPool(pr, day, poolOf(pr, day).concat([poolEntry(name)])));
             setWeekOpen(true);
           }
           else if (picking.mode === "swap") swapSlot(picking.id, name);
@@ -6808,16 +6822,16 @@ function TrainTab({ state, setState, setSel, sel: selLift, models, addExercise, 
           ? { ...x, name: (nm || "").trim() || x.name } : x))}
         onDelete={(id) => setLibrary((l) => l.filter((x) => x.id !== id))} />
 
-      <WeekSheet open={weekOpen} onClose={() => setWeekOpen(false)} program={program}
-        setPool={(fn) => setProgram((pr) => ({ ...pr,
-          week: { ...(pr.week || {}), on: true, pool: fn(poolOf(pr)) } }))}
+      <WeekSheet open={weekOpen} onClose={() => setWeekOpen(false)} program={program} dateStr={day}
+        setPool={(fn) => setProgram((pr) => withPool(pr, day, fn(poolOf(pr, day))))}
         onPick={() => { setWeekOpen(false); setPicking({ mode: "pool" }); }}
         /* Switching on empties the days ahead and keeps them: nothing sits on a
            day unless it was put there, and nothing is thrown away either. */
         onOn={(fromBlock) => setProgram((pr) => {
           const split = parkDays(pr.days || {}, todayStr());
-          return { ...pr, days: split.days, week: { on: true, parked: split.parked,
-            pool: fromBlock ? poolFromDays(pr.days || {}) : poolOf(pr) } };
+          return { ...pr, days: split.days, week: { ...(fromBlock ? {} : pr.week || {}),
+            on: true, parked: split.parked,
+            pool: fromBlock ? poolFromDays(pr.days || {}) : (pr.week || {}).pool || [] } };
         })}
         onOff={() => setProgram((pr) => ({ ...pr,
           days: unparkDays(pr.days || {}, (pr.week || {}).parked),
@@ -7327,10 +7341,11 @@ function WeekBoard({ state, board, onAdd, onEdit }) {
 
 /* Writing the week: the lift, the numbers it is done with, and how many times.
    The same lift twice with different numbers is two pieces of work. */
-function WeekSheet({ open, onClose, program, setPool, onPick, onOn, onOff }) {
+function WeekSheet({ open, onClose, program, dateStr, setPool, onPick, onOn, onOff }) {
   const [openId, setOpenId] = useState(null);
   if (!open) return null;
-  const pool = poolOf(program), on = weekOn(program);
+  const pool = poolOf(program, dateStr), on = weekOn(program), own = !!ownWeek(program, dateStr);
+  const weekOf = dayStart(weekStartOf(dateStr)).toLocaleDateString(undefined, { month: "short", day: "numeric" });
   const dayCount = Object.keys((program && program.days) || {}).length;
   const patch = (id, p) => setPool((l) => l.map((e) => (e.id === id ? { ...e, ...p } : e)));
   const row = (e) => {
@@ -7420,6 +7435,11 @@ function WeekSheet({ open, onClose, program, setPool, onPick, onOn, onOff }) {
             Tap a line to set its sets, reps and effort. The tick means every week; the lightning means
             only if there is time. The number beside it is how many times a week.
           </div>
+          {own && (
+            <div style={{ fontSize: 11.5, color: C.faint, lineHeight: 1.5, marginBottom: 6 }}>
+              {"Week of " + weekOf + ". This week has its own numbers, so changes here stay in it."}
+            </div>
+          )}
           {pool.map(row)}
           {!pool.length && (
             <div style={{ fontSize: 13, color: C.faint, padding: "16px 0", textAlign: "center" }}>
