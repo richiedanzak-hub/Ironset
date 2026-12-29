@@ -1545,6 +1545,327 @@ async function pruneClips(clips, keepId) {
   }
   return gone;
 }
+/* ------------------------------ bar speed --------------------------------
+   Reads the reps off a set's own footage: where each one starts, how long the
+   bar took to go up, and which third of the way was slow. Nobody marks a top or
+   a bottom. It runs on the phone, on the clip already stored there.
+
+   A bar gives itself away. Plates, sleeves and hands all rise and fall as one,
+   while everything else in a garage stays put — so: follow a few hundred small
+   patches through the clip, keep the group that moves together furthest up and
+   down, and read the reps off its height.
+
+   Self-contained on purpose: it is handed to a worker as text, so it can use
+   nothing from the rest of the file. */
+function readBar(frames, times, W, H, opts) {
+  const n = frames.length, floor = !!opts.floor, want = opts.reps || 0;
+  const S = 24, HALF = S / 2;
+  if (n < 12) return { reps: [], why: "short" };
+  const med = (a) => { const b = Array.from(a).sort((x, y) => x - y), m = b.length >> 1;
+    return b.length ? (b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2) : 0; };
+  const pct = (a, q) => { const b = Array.from(a).sort((x, y) => x - y); return b[Math.min(b.length - 1, Math.max(0, Math.round(q * (b.length - 1))))]; };
+  // One patch as a list of brightnesses with the average taken out, every other pixel.
+  const N = HALF * HALF;
+  const cut = (f, x, y, out) => {
+    let k = 0, sum = 0;
+    for (let j = 0; j < S; j += 2) { let p = (y + j) * W + x; for (let i = 0; i < S; i += 2, p += 2) { const v = f[p]; out[k++] = v; sum += v; } }
+    const m = sum / N; let ss = 0;
+    for (k = 0; k < N; k++) { out[k] -= m; ss += out[k] * out[k]; }
+    return Math.sqrt(ss);
+  };
+  const score = (f, x, y, t, tn) => {
+    let k = 0, sum = 0, sq = 0, dot = 0;
+    for (let j = 0; j < S; j += 2) { let p = (y + j) * W + x;
+      for (let i = 0; i < S; i += 2, p += 2) { const v = f[p]; sum += v; sq += v * v; dot += v * t[k++]; } }
+    const sd = Math.sqrt(Math.max(0, sq - (sum * sum) / N));
+    return sd < 1 || tn < 1 ? 0 : dot / (sd * tn);
+  };
+  const find = (f, px, py, t, tn, rx, ry) => {
+    let best = -2, bx = px, by = py;
+    const x0 = Math.max(0, px - rx), x1 = Math.min(W - S, px + rx), y0 = Math.max(0, py - ry), y1 = Math.min(H - S, py + ry);
+    // Coarse, then the neighbours of the winner.
+    for (let y = y0; y <= y1; y += 2) for (let x = x0; x <= x1; x += 2) { const s = score(f, x, y, t, tn); if (s > best) { best = s; bx = x; by = y; } }
+    const cx = bx, cy = by;
+    for (let y = Math.max(y0, cy - 1); y <= Math.min(y1, cy + 1); y++) for (let x = Math.max(x0, cx - 1); x <= Math.min(x1, cx + 1); x++) {
+      if (x === cx && y === cy) continue; const s = score(f, x, y, t, tn); if (s > best) { best = s; bx = x; by = y; } }
+    let sub = 0;
+    if (by > 0 && by < H - S) { const a = score(f, bx, by - 1, t, tn), c = score(f, bx, by + 1, t, tn), d = a - 2 * best + c;
+      if (d < -1e-6) sub = Math.max(-0.5, Math.min(0.5, (0.5 * (a - c)) / d)); }
+    return { x: bx, y: by, s: best, sub };
+  };
+  const follow = (i0, x, y, step) => {
+    const Y = new Float32Array(n).fill(NaN), X = new Float32Array(n).fill(NaN); let q = 0, c = 0;
+    Y[i0] = y; X[i0] = x;
+    const t = new Float32Array(N), u = new Float32Array(N);
+    for (const dir of [1, -1]) {
+      let tn = cut(frames[i0], x, y, t), px = x, py = y, last = times[i0];
+      for (let i = i0 + dir * step; i >= 0 && i < n; i += dir * step) {
+        const gap = Math.min(0.25, Math.abs(times[i] - last)); last = times[i];
+        const r = find(frames[i], px, py, t, tn, 3 + Math.round(gap * W * 0.12), 4 + Math.round(gap * H * 0.42));
+        if (r.s < 0.45) break;
+        px = r.x; py = r.y; Y[i] = r.y + r.sub; X[i] = r.x; q += r.s; c++;
+        if (r.s > 0.7) { cut(frames[i], px, py, u); let ss = 0; for (let k = 0; k < N; k++) { t[k] = t[k] * 0.9 + u[k] * 0.1; ss += t[k] * t[k]; } tn = Math.sqrt(ss); }
+      }
+    }
+    return { X, Y, q: c ? q / c : 0, cov: ((c + 1) * step) / n };
+  };
+
+  /* The phone itself. Someone setting it down reads as the whole room rising, so
+     follow the room: the middle vote of patches spread over the frame. */
+  const step = Math.max(1, Math.round((n / (times[n - 1] - times[0])) / 10));
+  const cam = new Float32Array(n);
+  {
+    const t = new Float32Array(N); let acc = 0, prev = 0;
+    for (let i = step; i < n; i += step) {
+      const dy = [];
+      for (let gy = 0; gy < 6; gy++) for (let gx = 0; gx < 4; gx++) {
+        const x = Math.round(((gx + 0.5) * W) / 4 - HALF), y = Math.round(((gy + 0.5) * H) / 6 - HALF);
+        const tn = cut(frames[prev], x, y, t); if (tn < 60) continue;
+        const r = find(frames[i], x, y, t, tn, 6, 10); if (r.s > 0.6) dy.push(r.y + r.sub - y);
+      }
+      const m = dy.length >= 5 ? med(dy) : 0;
+      const was = acc; if (Math.abs(m) > 0.6) acc += m;
+      for (let k = prev + 1; k <= i; k++) cam[k] = was + ((acc - was) * (k - prev)) / (i - prev);
+      prev = i;
+    }
+    for (let k = prev + 1; k < n; k++) cam[k] = acc;
+  }
+
+  // Where anything moved at all.
+  const act = new Float32Array(W * H), hop = Math.max(1, Math.floor(n / 40));
+  for (let i = hop; i < n; i += hop) { const a = frames[i], b = frames[i - hop]; for (let p = 0; p < act.length; p += 1) act[p] += Math.abs(a[p] - b[p]); }
+  const cells = [], tmp = new Float32Array(N);
+  for (let y = Math.round(H * 0.1); y < H * 0.92 - S; y += 14) for (let x = 3; x < W - S - 3; x += 14) {
+    let s = 0; for (let j = 0; j < S; j += 3) for (let i = 0; i < S; i += 3) s += act[(y + j) * W + x + i];
+    cells.push([s, x, y]);
+  }
+  const cutoff = pct(cells.map((c) => c[0]), 0.6);
+  const trial = (i0, x, y) => {
+    if (x < 0 || y < 0 || x > W - S || y > H - S || cut(frames[i0], x, y, tmp) < 190) return null;
+    const tr = follow(i0, x, y, step); if (tr.cov < 0.6) return null;
+    const ys = [], xs = [], at = [];
+    for (let i = 0; i < n; i++) if (tr.Y[i] === tr.Y[i]) { ys.push(tr.Y[i] - cam[i]); xs.push(tr.X[i]); at.push(i); }
+    const r = pct(ys, 0.97) - pct(ys, 0.03), hx = pct(xs, 0.97) - pct(xs, 0.03);
+    if (r < 0.05 * H) return null;
+    const grid = []; let k = 0;
+    for (let g = 0; g < n; g += step) { while (k < at.length - 1 && at[k + 1] <= g) k++;
+      const a = at[k], b = at[Math.min(at.length - 1, k + 1)]; grid.push(b > a && g > a ? ys[k] + ((ys[k + 1] - ys[k]) * Math.min(1, (g - a) / (b - a))) : ys[k]); }
+    const m = grid.reduce((a, b) => a + b, 0) / grid.length; let v = 0; for (let j = 0; j < grid.length; j++) { grid[j] -= m; v += grid[j] * grid[j]; } v = Math.sqrt(v) || 1;
+    for (let j = 0; j < grid.length; j++) grid[j] /= v;
+    return { i0, x, y, grid, w: (r * tr.cov * tr.q * tr.q) / (1 + (3 * hx) / r) };
+  };
+  const cand = [];
+  for (const f of [0.2, 0.35, 0.5, 0.65, 0.8]) {
+    const i0 = Math.floor(n * f);
+    for (const [s, x, y] of cells) { if (s < cutoff) continue; const c = trial(i0, x, y); if (c) cand.push(c); }
+  }
+  if (cand.length < 3) return { reps: [], why: "still" };
+  cand.sort((a, b) => b.w - a.w); cand.length = Math.min(cand.length, 48);
+  const like = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
+  const groups = cand.map((c) => { const spots = {};
+    // One vote a spot: the same patch picked up at three moments is one witness, not three.
+    const mates = cand.filter((d) => { const at = d.x + "," + d.y; if (spots[at] || like(c.grid, d.grid) <= 0.95) return false; spots[at] = 1; return true; }); return { c, mates, v: c.w * mates.length }; }).sort((a, b) => b.v - a.v);
+
+  const repsOf = (Yraw) => {
+    const ok = []; for (let i = 0; i < n; i++) if (Yraw[i] === Yraw[i]) ok.push(i);
+    if (ok.length < n * 0.5) return null;
+    const y = new Float32Array(n); let k = 0;
+    for (let i = 0; i < n; i++) { while (k < ok.length - 1 && ok[k + 1] <= i) k++; const a = ok[k], b = ok[Math.min(ok.length - 1, k + 1)];
+      y[i] = (i <= a || b === a ? Yraw[a] : Yraw[a] + ((Yraw[b] - Yraw[a]) * (i - a)) / (b - a)) - cam[i]; }
+    const z = new Float32Array(n);
+    for (let i = 0; i < n; i++) { let s = 0, c = 0; for (let j = i - 1; j <= i + 1; j++) if (j >= 0 && j < n) { s += y[j]; c++; } z[i] = s / c; }
+    const R = pct(z, 0.98) - pct(z, 0.02); if (R < 0.04 * H) return null;
+    // Turning points, ignoring anything under a third of the full travel.
+    const ext = []; let d = 0, lo = 0, hi = 0; const T = 0.35 * R;
+    for (let i = 1; i < n; i++) {
+      if (z[i] > z[hi]) hi = i; if (z[i] < z[lo]) lo = i;
+      if (d >= 0 && z[hi] - z[i] > T) { ext.push([hi, 1]); d = -1; lo = i; }
+      else if (d <= 0 && z[i] - z[lo] > T) { ext.push([lo, 0]); d = 1; hi = i; }
+    }
+    ext.push(d < 0 ? [lo, 0] : [hi, 1]);
+    const out = [];
+    for (let e = 0; e + 1 < ext.length; e++) {
+      if (!ext[e][1] || ext[e + 1][1]) continue;
+      const b = ext[e][0]; let top = z[ext[e + 1][0]], end = ext[e + 1][0]; const low = z[b];
+      if (!floor) {
+        /* A squat or a bench starts at lockout, so it goes down first — a rise with
+           no descent before it is the un-rack. And it ends when the bar is back at
+           the height it left, not when the lifter walks it into the rack. */
+        if (e === 0) continue;
+        const from = ext[e - 1][0], down = low - z[from];
+        if (down < 0.6 * (low - top)) continue;
+        // Standing height: where the bar rested before the descent, not the highest it ever was.
+        let i = b; while (i > 0 && low - z[i] < 0.9 * down) i--;
+        const rest = []; for (let j = i; j >= 0 && times[i] - times[j] < 0.5; j--) rest.push(z[j]);
+        const stood = Math.max(med(rest), low - down);
+        if (stood > top) top = stood;
+        /* It rarely comes back to exactly the same height, so the rep is over at its own
+           first peak near there — before the bar dips again or simply stands still. */
+        let peak = b;
+        for (let j = b; j <= end; j++) {
+          if (z[j] < z[peak]) peak = j;
+          if (low - z[peak] > 0.85 * (low - top) && (z[j] - z[peak] > 0.1 * (low - top) || times[j] - times[peak] > 0.35)) break;
+        }
+        if (z[peak] > top) top = z[peak];
+      }
+      const amp = low - top; if (amp < 0.5 * R) continue;
+      // The phone moving is not the bar moving.
+      if (Math.abs(cam[end] - cam[b]) > 0.25 * amp) continue;
+      const cross = (h) => { let i = b; while (i < end && low - z[i] < h * amp) i++; if (i <= b) return times[b];
+        const a = low - z[i - 1], c = low - z[i]; return times[i - 1] + (times[i] - times[i - 1]) * (c > a ? Math.min(1, Math.max(0, (h * amp - a) / (c - a))) : 0); };
+      // The last time it was still at the bottom, so a paused bench does not count its pause.
+      let s = b; for (let i = b; i <= end && low - z[i] < 0.35 * amp; i++) if (low - z[i] <= 0.05 * amp) s = i;
+      const a0 = low - z[s], a1 = low - z[Math.min(n - 1, s + 1)];
+      const t0 = times[s] + (times[Math.min(n - 1, s + 1)] - times[s]) * (a1 > a0 ? Math.min(1, Math.max(0, (0.05 * amp - a0) / (a1 - a0))) : 0);
+      const t1 = cross(0.35), t2 = cross(0.65), t3 = cross(0.95);
+      if (t3 - t0 < 0.2 || t3 - t0 > 12) continue;
+      // Stuck to the rack and then snapping back is a lost patch, not a grind.
+      if (Math.max(t1 - t0, t2 - t1, t3 - t2) > 0.85 * (t3 - t0)) return null;
+      out.push({ at: t0, up: t3 - t0, thirds: [t1 - t0, t2 - t1, t3 - t2], amp });
+    }
+    // Reps of one set travel the same distance; a stray half-movement does not.
+    const m = med(out.map((r) => r.amp));
+    return out.filter((r) => r.amp > 0.7 * m && r.amp < 1.4 * m);
+  };
+
+  /* Take the group's own majority rather than any one patch. The logged rep count
+     only breaks a tie between groups: it never adds or removes a rep. */
+  let best = null;
+  const seen = [];
+  for (const g of groups) {
+    if (seen.length >= 4) break;
+    if (seen.some((s) => like(s.grid, g.c.grid) > 0.9)) continue;
+    seen.push(g.c);
+    // A thin group asks its neighbours: the next patch along the same plate saw the same thing.
+    if (g.mates.length < 7) for (const m of g.mates.slice(0, 4)) for (const [dx, dy] of [[7, 0], [-7, 0], [0, 7], [0, -7]]) {
+      if (g.mates.length >= 9) break;
+      const c = trial(m.i0, m.x + dx, m.y + dy);
+      if (c && like(g.c.grid, c.grid) > 0.95) g.mates.push(c);
+    }
+    const reads = g.mates.slice(0, 9).map((m) => repsOf(follow(m.i0, m.x, m.y, 1).Y)).filter((r) => r && r.length);
+    if (!reads.length) continue;
+    const tally = {}; reads.forEach((r) => { tally[r.length] = (tally[r.length] || 0) + 1; });
+    const cnt = +Object.keys(tally).sort((a, b) => tally[b] - tally[a])[0];
+    const keep = reads.filter((r) => r.length === cnt), agree = keep.length / Math.min(9, g.mates.length);
+    const reps = Array.from({ length: cnt }, (_, i) => ({ at: med(keep.map((r) => r[i].at)), up: med(keep.map((r) => r[i].up)),
+      thirds: [0, 1, 2].map((k) => med(keep.map((r) => r[i].thirds[k]))), spread: pct(keep.map((r) => r[i].up), 0.8) - pct(keep.map((r) => r[i].up), 0.2) }));
+    // Two patches have to tell the same story, or it is a guess.
+    if (keep.length < 2) continue;
+    if (med(reps.map((r) => r.spread / r.up)) > 0.25) continue;
+    const v = g.v * agree * (want && cnt === want ? 3 : 1);
+    if (!best || v > best.v) best = { v, reps, agree, votes: keep.length };
+  }
+  if (!best || !best.reps.length) return { reps: [], why: "none" };
+  return { reps: best.reps, agree: best.agree, votes: best.votes, spread: Math.max(...best.reps.map((r) => r.spread)) };
+}
+
+/* A pull starts on the floor and a press at the shoulders, so their first move is up.
+   Everything else is lowered before it is lifted. */
+const startsLow = (name) => /deadlift|\brow\b|clean|overhead|shoulder press|military|\bohp\b|hip thrust/i.test(name || "")
+  && !/romanian|\brdl\b|stiff/i.test(name || "");
+const BAR_SIDE = 356, BAR_FPS = 24, BAR_FRAMES = 1200;
+
+/* Every frame of a clip, small and grey. The clip is played rather than stepped
+   through where the browser can say which frame it is showing: a phone decodes
+   forwards many times faster than it seeks. */
+async function clipFrames(blob, onProgress, stopped) {
+  const { v, url } = await loadVideo(blob);
+  // Safari will not paint a video that is not on the page.
+  v.style.cssText = "position:fixed;left:0;bottom:0;width:2px;height:2px;opacity:0.01;pointer-events:none";
+  document.body.appendChild(v);
+  try {
+    const dur = await videoDuration(v), sw = v.videoWidth, sh = v.videoHeight;
+    if (!sw || !sh || !dur) throw new Error("unreadable");
+    const k = Math.min(1, BAR_SIDE / Math.max(sw, sh)), W = Math.max(2, Math.round(sw * k)), H = Math.max(2, Math.round(sh * k));
+    const c = document.createElement("canvas"); c.width = W; c.height = H;
+    const ctx = c.getContext("2d", { willReadFrequently: true });
+    const fps = Math.min(BAR_FPS, BAR_FRAMES / dur);
+    const take = (frames, times, t) => {
+      ctx.drawImage(v, 0, 0, W, H);
+      const d = ctx.getImageData(0, 0, W, H).data, g = new Uint8Array(W * H);
+      for (let i = 0, p = 0; i < g.length; i++, p += 4) g[i] = (d[p] * 77 + d[p + 1] * 150 + d[p + 2] * 29) >> 8;
+      frames.push(g); times.push(t);
+    };
+    const toStart = () => new Promise((res) => {
+      let done = false; const go = () => { if (!done) { done = true; res(); } };
+      v.onseeked = go; setTimeout(go, 1500); try { v.currentTime = 0; } catch (e) { go(); }
+    });
+    if (typeof v.requestVideoFrameCallback === "function") {
+      // Double speed first; if the phone could not keep up, once more at its own pace.
+      for (const rate of [2, 1]) {
+        const frames = [], times = [];
+        await toStart();
+        v.playbackRate = rate;
+        let beat = Date.now(), live = true;
+        const onFrame = (now, meta) => {
+          if (!live) return;
+          beat = Date.now();
+          const t = meta.mediaTime;
+          if (!times.length || t - times[times.length - 1] > 0.8 / fps) { try { take(frames, times, t); } catch (e) {} }
+          if (onProgress) onProgress(Math.min(1, t / dur));
+          v.requestVideoFrameCallback(onFrame);
+        };
+        v.requestVideoFrameCallback(onFrame);
+        await v.play();
+        await new Promise((res) => { const iv = setInterval(() => {
+          if (v.ended || stopped() || Date.now() - beat > 4000) { clearInterval(iv); res(); } }, 120); });
+        live = false; try { v.pause(); } catch (e) {}
+        if (stopped()) return null;
+        if (times.length / dur >= 12 || (rate === 1 && times.length / dur >= 6)) return { frames, times, W, H };
+      }
+    }
+    const frames = [], times = [], gap = 1 / Math.min(15, fps);
+    for (let t = 0; t < dur - 0.02; t += gap) {
+      if (stopped()) return null;
+      await new Promise((res) => { let done = false; const go = () => { if (!done) { done = true; res(); } };
+        v.onseeked = go; setTimeout(go, 700); v.currentTime = t; });
+      take(frames, times, t);
+      if (onProgress) onProgress(t / dur);
+    }
+    return { frames, times, W, H };
+  } finally { try { v.pause(); } catch (e) {} v.remove(); URL.revokeObjectURL(url); }
+}
+
+// Off the main thread, so the sheet stays alive while a few hundred patches are followed.
+function barWorker(f, opts) {
+  return new Promise((res, rej) => {
+    let w = null, url = null;
+    const done = (fn, x) => { if (w) w.terminate(); if (url) URL.revokeObjectURL(url); fn(x); };
+    try {
+      url = URL.createObjectURL(new Blob([readBar.toString(),
+        ";onmessage = (e) => { const d = e.data; postMessage(readBar(d.frames, d.times, d.W, d.H, d.opts)); };"], { type: "text/javascript" }));
+      w = new Worker(url);
+    } catch (e) { if (url) URL.revokeObjectURL(url); return res(readBar(f.frames, f.times, f.W, f.H, opts)); }
+    w.onmessage = (e) => done(res, e.data);
+    w.onerror = () => done(rej, new Error("could not read the clip"));
+    w.postMessage({ frames: f.frames, times: f.times, W: f.W, H: f.H, opts }, f.frames.map((g) => g.buffer));
+  });
+}
+
+/* What is kept on the set: seconds up for each rep, the thirds of each, how many
+   patches agreed and how far apart they were. It lives with the set rather than the clip, so it outlasts the
+   footage when old clips are cleared, and it goes out with a backup. */
+async function measureBar(blob, name, reps, onProgress, stopped) {
+  const f = await clipFrames(blob, onProgress, stopped);
+  if (!f) return null;
+  const r = await barWorker(f, { floor: startsLow(name), reps });
+  if (!r.reps.length) return { fail: r.why || "none" };
+  const r2 = (x) => Math.round(x * 100) / 100;
+  return { bar: { v: 1, up: r.reps.map((x) => r2(x.up)), th: r.reps.map((x) => x.thirds.map(r2)),
+    n: r.votes, sp: r2(r.spread || 0) } };
+}
+const barSlow = (b) => (b && b.up.length > 1 ? b.up[b.up.length - 1] / Math.min(...b.up) - 1 : null);
+// Filmed from a phone on a bench, a tenth of a second is about as fine as this honestly gets.
+const BAR_SURE = 0.1;
+/* The one comparison worth making is against yourself at the same weight. The first rep
+   is the fair one: it is the only rep every set has, and nothing has tired yet. */
+function barCompare(cur, others) {
+  const near = others.filter((x) => x.bar && x.ts < cur.ts && Math.abs(x.weight / cur.weight - 1) <= 0.03).sort((a, b) => b.ts - a.ts)[0];
+  if (!near) return null;
+  const d = cur.bar.up[0] - near.bar.up[0];
+  return { near, d, say: Math.abs(d) < BAR_SURE ? "same" : d < 0 ? "faster" : "slower" };
+}
+
 function platesPerSide(total, bar, denoms) {
   let side = (total - bar) / 2;
   if (side < -0.01) return {
@@ -16137,7 +16458,11 @@ function DayTrainer({
     unit: unit,
     inputMode: inputMode,
     clip: filming ? (state.clips || {})[filming.id] : null,
+    sets: ((state.exercises || {})[filming ? filming.ex || sel : sel] || {}).sets,
     onSave: meta => saveClip(filming.id, meta),
+    onBar: bar => updateSet(filming.ex || sel, filming.id, {
+      bar
+    }),
     onDelete: () => {
       dropClip(filming.id);
       setFilming(null);
@@ -17025,9 +17350,13 @@ function HistoryTab({
     unit: unit,
     inputMode: inputMode,
     clip: filming ? clips[filming.id] : null,
+    sets: sets,
     onSave: meta => {
       saveClip(filming.id, meta);
     },
+    onBar: bar => updateSet(cur, filming.id, {
+      bar
+    }),
     onDelete: () => {
       dropClip(filming.id);
       setFilming(null);
@@ -19146,19 +19475,76 @@ function EditSetSheet({
    choose the resolution and bitrate ourselves — or bring one in from the
    camera roll, which gets shrunk on the way in if it is enormous.
 ------------------------------------------------------------------------ */
-function ClipSheet({
-  open,
-  onClose,
-  setId,
-  ex,
-  set,
-  unit,
-  inputMode,
-  clip,
-  onSave,
-  onDelete
-}) {
-  const [mode, setMode] = useState("idle"); // idle | camera | preview | busy
+function BarSpeed({ set, sets, unit, hue, busy, prog, fail, onMeasure, onStop, onClear }) {
+  const b = set && set.bar;
+  if (busy) return /*#__PURE__*/React.createElement("div", { style: { marginBottom: 14 } }, /*#__PURE__*/React.createElement("div", { style: { fontWeight: 700, fontSize: 12.5, marginBottom: 8 } }, prog < 1 ? "Watching the bar…" : "Finding the reps…"), /*#__PURE__*/React.createElement("div", { style: { height: 4, borderRadius: 3, background: C.line, overflow: "hidden" } }, /*#__PURE__*/React.createElement("div", { style: { height: "100%", borderRadius: 3, background: hue, width: `${Math.max(3, Math.round(prog * 100))}%`, transition: "width .25s linear" } })), /*#__PURE__*/React.createElement("button", { onClick: onStop, style: {
+    background: "none",
+    border: "none",
+    color: C.faint,
+    fontWeight: 700,
+    fontSize: 11.5,
+    cursor: "pointer",
+    padding: "9px 0 0"
+  } }, "Stop"));
+  if (!b) return /*#__PURE__*/React.createElement("div", { style: { marginBottom: 14 } }, fail && /*#__PURE__*/React.createElement("div", { style: { fontSize: 12, color: C.muted, lineHeight: 1.5, marginBottom: 9 } }, "Couldn't find the reps in this one. It needs the phone still, and the bar and both ends of it in frame for the whole set."), /*#__PURE__*/React.createElement(Btn, { kind: "solid", onClick: onMeasure, style: { width: "100%" } }, fail ? "Try again" : "Measure bar speed"));
+  const max = Math.max(...b.up), slow = barSlow(b), miss = set.reps && b.up.length !== set.reps, rough = (b.n || 0) < 4 || (b.sp || 0) > 0.15;
+  const last = b.up.length - 1, first = b.th[0], end = b.th[last];
+  const grew = last > 0 ? end.map((x, i) => x - first[i]) : [], worst = grew.indexOf(Math.max(...grew));
+  const film = (sets || []).filter((x) => x.bar && x.id !== set.id).sort((x, y) => y.ts - x.ts);
+  const cmp = miss || rough ? null : barCompare(set, film);
+  const line = (x) => `${fmt(x.weight)}×${x.reps}`;
+  return /*#__PURE__*/React.createElement("div", { style: { marginBottom: 14, border: `1px solid ${C.line}`, borderRadius: R.ctrl, padding: "12px 13px" } }, /*#__PURE__*/React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline" } }, /*#__PURE__*/React.createElement("span", { style: { ...label, fontSize: 9.5 } }, "Bar speed"), /*#__PURE__*/React.createElement("span", { style: { fontSize: 10.5, color: C.faint } }, "seconds up, each rep")), /*#__PURE__*/React.createElement("div", { style: { display: "flex", gap: 7, alignItems: "flex-end", marginTop: 11 } }, b.up.map((s, i) => /*#__PURE__*/React.createElement("div", { key: i, style: { flex: 1, minWidth: 0, maxWidth: 76, textAlign: "center" } }, /*#__PURE__*/React.createElement("div", { style: { fontFamily: MONO, fontSize: b.up.length > 6 ? 10 : 12, fontWeight: 700, marginBottom: 4 } }, s.toFixed(b.up.length > 6 ? 1 : 2)), /*#__PURE__*/React.createElement("div", { style: { height: Math.max(6, Math.round(s / max * 54)), borderRadius: 5, background: hue, opacity: i === last && last > 0 ? 1 : 0.55 } }), /*#__PURE__*/React.createElement("div", { style: { fontSize: 10, color: C.faint, marginTop: 4 } }, i + 1)))), /*#__PURE__*/React.createElement("div", { style: { fontSize: 12, color: C.muted, lineHeight: 1.55, marginTop: 10 } }, miss ? `It found ${b.up.length} rep${b.up.length === 1 ? "" : "s"} and you logged ${set.reps}, so don't lean on this one.` : slow != null ? `Your last rep was ${Math.round(slow * 100)}% slower than your fastest.${!rough && grew[worst] >= BAR_SURE ? ` It lost most of that in the ${["bottom", "middle", "top"][worst]} third.` : ""}` : rough ? `About ${b.up[0].toFixed(1)}s up.` : `Bottom ${end[0].toFixed(1)}s, middle ${end[1].toFixed(1)}s, top ${end[2].toFixed(1)}s.`, rough && !miss ? " The bar was hard to follow here, so treat it as rough." : ""), cmp && /*#__PURE__*/React.createElement("div", { style: { fontSize: 12, color: cmp.say === "faster" ? C.good : C.muted, lineHeight: 1.55, marginTop: 6 } }, cmp.say === "same" ? `First rep moved about the same as ${line(cmp.near)} on ${dshort(cmp.near.ts)}.` : `First rep was ${Math.abs(cmp.d).toFixed(1)}s ${cmp.say} than ${line(cmp.near)} on ${dshort(cmp.near.ts)}.`), film.length > 0 && /*#__PURE__*/React.createElement("div", { style: { marginTop: 11, paddingTop: 9, borderTop: `1px solid ${C.line}` } }, film.slice(0, 5).map((x) => /*#__PURE__*/React.createElement("div", { key: x.id, style: {
+    display: "flex",
+    justifyContent: "space-between",
+    gap: 10,
+    fontFamily: MONO,
+    fontSize: 11,
+    color: C.faint,
+    padding: "3px 0"
+  } }, /*#__PURE__*/React.createElement("span", null, `${dshort(x.ts)}  ${line(x)}${unit ? " " + unit : ""}`), /*#__PURE__*/React.createElement("span", null, `${x.bar.up[0].toFixed(1)}s${barSlow(x.bar) != null ? `  +${Math.round(barSlow(x.bar) * 100)}%` : ""}`)))), /*#__PURE__*/React.createElement("div", { style: { display: "flex", gap: 16, marginTop: 9 } }, onMeasure && /*#__PURE__*/React.createElement("button", { onClick: onMeasure, style: {
+    background: "none",
+    border: "none",
+    color: C.faint,
+    fontWeight: 700,
+    fontSize: 11,
+    cursor: "pointer",
+    padding: "4px 0"
+  } }, "Measure again"), /*#__PURE__*/React.createElement("button", { onClick: onClear, style: {
+    background: "none",
+    border: "none",
+    color: C.faint,
+    fontWeight: 700,
+    fontSize: 11,
+    cursor: "pointer",
+    padding: "4px 0"
+  } }, "Clear")));
+}
+
+function ClipSheet({ open, onClose, setId, ex, set, sets, unit, inputMode, clip, onSave, onBar, onDelete }) {
+  const now = (sets || []).find((x) => x.id === setId) || set;
+  const canBar = !!onBar && !!set && set.secs == null && !!set.weight;
+  const [bar, setBar] = useState({ busy: false, prog: 0, fail: null });
+  const barRun = useRef(0);
+  useEffect(() => {
+    barRun.current++;
+    setBar({ busy: false, prog: 0, fail: null });
+  }, [open, setId]);
+  const measure = async (given) => {
+    const run = ++barRun.current, dead = () => barRun.current !== run;
+    setBar({ busy: true, prog: 0, fail: null });
+    try {
+      const b = given || await clipBlob(setId);
+      const r = b ? await measureBar(b, ex, set.reps, (p) => {
+        if (!dead()) setBar({ busy: true, prog: p, fail: null });
+      }, dead) : { fail: "none" };
+      if (dead()) return;
+      if (r && r.bar) onBar(r.bar);
+      setBar({ busy: false, prog: 0, fail: r && r.fail ? r.fail : null });
+    } catch (e) {
+      if (!dead()) setBar({ busy: false, prog: 0, fail: "none" });
+    }
+  };
+  const [mode, setMode] = useState("idle");
   const [blob, setBlob] = useState(null);
   const [url, setUrl] = useState(null);
   const [playUrl, setPlayUrl] = useState(null);
@@ -19168,15 +19554,13 @@ function ClipSheet({
   const [recSecs, setRecSecs] = useState(0);
   const [facing, setFacing] = useState("environment");
   const [armDel, setArmDel] = useState(false);
-  const camRef = useRef(null),
-    streamRef = useRef(null),
-    recRef = useRef(null),
-    cancelRef = useRef(false);
+  const camRef = useRef(null), streamRef = useRef(null), recRef = useRef(null), cancelRef = useRef(false);
   const playRef = useRef(null);
   const stopStream = () => {
     try {
-      if (streamRef.current) streamRef.current.getTracks().forEach(t => t.stop());
-    } catch (e) {}
+      if (streamRef.current) streamRef.current.getTracks().forEach((t) => t.stop());
+    } catch (e) {
+    }
     streamRef.current = null;
   };
   const reset = () => {
@@ -19190,13 +19574,10 @@ function ClipSheet({
     setStage("");
     setRecSecs(0);
   };
-
-  // the stored clip, fetched only while the sheet is open
   useEffect(() => {
-    let dead = false,
-      made = null;
+    let dead = false, made = null;
     if (open && clip) {
-      clipBlob(setId).then(b => {
+      clipBlob(setId).then((b) => {
         if (dead) return;
         if (!b) {
           setErr("That clip is no longer stored on this device.");
@@ -19204,7 +19585,8 @@ function ClipSheet({
         }
         made = URL.createObjectURL(b);
         setPlayUrl(made);
-      }).catch(() => {});
+      }).catch(() => {
+      });
     }
     return () => {
       dead = true;
@@ -19225,7 +19607,8 @@ function ClipSheet({
   useEffect(() => {
     if (mode === "camera" && camRef.current && streamRef.current) {
       camRef.current.srcObject = streamRef.current;
-      camRef.current.play().catch(() => {});
+      camRef.current.play().catch(() => {
+      });
     }
   }, [mode]);
   const openCamera = async () => {
@@ -19236,20 +19619,7 @@ function ClipSheet({
     }
     try {
       streamRef.current = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: {
-            ideal: facing
-          },
-          width: {
-            ideal: 1280
-          },
-          height: {
-            ideal: 720
-          },
-          frameRate: {
-            ideal: 30
-          }
-        },
+        video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
         audio: false
       });
       setMode("camera");
@@ -19263,22 +19633,13 @@ function ClipSheet({
     stopStream();
     try {
       streamRef.current = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: {
-            ideal: next
-          },
-          width: {
-            ideal: 1280
-          },
-          height: {
-            ideal: 720
-          }
-        },
+        video: { facingMode: { ideal: next }, width: { ideal: 1280 }, height: { ideal: 720 } },
         audio: false
       });
       if (camRef.current) {
         camRef.current.srcObject = streamRef.current;
-        camRef.current.play().catch(() => {});
+        camRef.current.play().catch(() => {
+        });
       }
     } catch (e) {
       setErr("Couldn't switch camera.");
@@ -19289,22 +19650,17 @@ function ClipSheet({
     const mime = pickMime();
     let rec;
     try {
-      rec = new MediaRecorder(streamRef.current, mime ? {
-        mimeType: mime,
-        videoBitsPerSecond: 2.2e6
-      } : undefined);
+      rec = new MediaRecorder(streamRef.current, mime ? { mimeType: mime, videoBitsPerSecond: 22e5 } : void 0);
     } catch (e) {
       setErr("This browser can't record here. Choose a file instead.");
       return;
     }
     const chunks = [];
-    rec.ondataavailable = e => {
+    rec.ondataavailable = (e) => {
       if (e.data && e.data.size) chunks.push(e.data);
     };
     rec.onstop = () => {
-      const b = new Blob(chunks, {
-        type: mime || "video/webm"
-      });
+      const b = new Blob(chunks, { type: mime || "video/webm" });
       stopStream();
       if (!b.size) {
         setErr("Nothing was recorded.");
@@ -19323,18 +19679,19 @@ function ClipSheet({
   const stopRec = () => {
     try {
       if (recRef.current && recRef.current.state !== "inactive") recRef.current.stop();
-    } catch (e) {}
+    } catch (e) {
+    }
   };
   useEffect(() => {
     if (mode !== "rec") return;
-    const t = setInterval(() => setRecSecs(s => {
+    const t = setInterval(() => setRecSecs((s) => {
       const n = s + 1;
       if (n >= CLIP_MAX_SECS) stopRec();
       return n;
-    }), 1000);
+    }), 1e3);
     return () => clearInterval(t);
   }, [mode]);
-  const pickFile = e => {
+  const pickFile = (e) => {
     const f = e.target.files && e.target.files[0];
     e.target.value = "";
     if (!f) return;
@@ -19360,7 +19717,8 @@ function ClipSheet({
       try {
         const small = await shrinkVideo(b, setProg, () => cancelRef.current);
         if (small && small.size > 0 && small.size < b.size) b = small;
-      } catch (e) {}
+      } catch (e) {
+      }
       if (cancelRef.current) {
         setMode("preview");
         setStage("");
@@ -19377,21 +19735,18 @@ function ClipSheet({
       setStage("");
       return;
     }
-    onSave({
-      ex,
-      ts: set && set.ts || Date.now(),
-      bytes: b.size,
-      dur: meta.dur,
-      w: meta.w,
-      h: meta.h,
-      type: b.type
-    });
+    onSave({ ex, ts: set && set.ts || Date.now(), bytes: b.size, dur: meta.dur, w: meta.w, h: meta.h, type: b.type });
     reset();
+    if (canBar) {
+      if (now && now.bar) onBar(void 0);
+      if (set.reps <= 12) measure(b);
+    }
   };
   const remove = async () => {
     try {
       await clipDrop(setId);
-    } catch (e) {}
+    } catch (e) {
+    }
     onDelete();
     setArmDel(false);
   };
@@ -19404,317 +19759,74 @@ function ClipSheet({
     maxHeight: "48vh",
     objectFit: "contain"
   };
-  return /*#__PURE__*/React.createElement(Sheet, {
-    open: open,
-    onClose: onClose,
-    title: clip && mode === "idle" ? "Set video" : "Film this set"
-  }, set && /*#__PURE__*/React.createElement("div", {
-    style: {
-      marginBottom: 13
+  return /*#__PURE__*/React.createElement(Sheet, { open, onClose, title: clip && mode === "idle" ? "Set video" : "Film this set" }, set && /*#__PURE__*/React.createElement("div", { style: { marginBottom: 13 } }, /*#__PURE__*/React.createElement("div", { style: { fontWeight: 800, fontSize: 15, letterSpacing: "-0.02em" } }, ex), /*#__PURE__*/React.createElement("div", { style: { fontFamily: MONO, fontSize: 12.5, color: C.muted, marginTop: 3 } }, setLine, set.ts ? ` · ${dshort(set.ts)}` : "")), err && /*#__PURE__*/React.createElement("div", { style: { fontSize: 12.5, color: C.red, marginBottom: 11, lineHeight: 1.5 } }, err), clip && mode === "idle" && /*#__PURE__*/React.createElement("div", null, playUrl ? /*#__PURE__*/React.createElement("video", { ref: playRef, src: playUrl, controls: true, playsInline: true, style: frame }) : /*#__PURE__*/React.createElement("div", { style: { ...frame, height: 180, display: "grid", placeItems: "center", color: C.faint, fontSize: 13 } }, "Loading…"), /*#__PURE__*/React.createElement("div", { style: {
+    display: "flex",
+    justifyContent: "space-between",
+    fontSize: 11.5,
+    color: C.faint,
+    fontFamily: MONO,
+    margin: "9px 2px 14px"
+  } }, /*#__PURE__*/React.createElement("span", null, fmtSecs(clip.dur), " · ", fmtBytes(clip.bytes)), /*#__PURE__*/React.createElement("span", null, clip.w && clip.h ? `${clip.w}×${clip.h}` : "")), canBar && /*#__PURE__*/React.createElement(
+    BarSpeed,
+    {
+      set: now,
+      sets,
+      unit,
+      hue: hueFor(ex),
+      busy: bar.busy,
+      prog: bar.prog,
+      fail: bar.fail,
+      onMeasure: () => measure(),
+      onStop: () => {
+        barRun.current++;
+        setBar({ busy: false, prog: 0, fail: null });
+      },
+      onClear: () => onBar(void 0)
     }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontWeight: 800,
-      fontSize: 15,
-      letterSpacing: "-0.02em"
-    }
-  }, ex), /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontFamily: MONO,
-      fontSize: 12.5,
-      color: C.muted,
-      marginTop: 3
-    }
-  }, setLine, set.ts ? ` · ${dshort(set.ts)}` : "")), err && /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 12.5,
-      color: C.red,
-      marginBottom: 11,
-      lineHeight: 1.5
-    }
-  }, err), clip && mode === "idle" && /*#__PURE__*/React.createElement("div", null, playUrl ? /*#__PURE__*/React.createElement("video", {
-    ref: playRef,
-    src: playUrl,
-    controls: true,
-    playsInline: true,
-    style: frame
-  }) : /*#__PURE__*/React.createElement("div", {
-    style: {
-      ...frame,
-      height: 180,
-      display: "grid",
-      placeItems: "center",
-      color: C.faint,
-      fontSize: 13
-    }
-  }, "Loading\u2026"), /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: "flex",
-      justifyContent: "space-between",
-      fontSize: 11.5,
-      color: C.faint,
-      fontFamily: MONO,
-      margin: "9px 2px 14px"
-    }
-  }, /*#__PURE__*/React.createElement("span", null, fmtSecs(clip.dur), " \xB7 ", fmtBytes(clip.bytes)), /*#__PURE__*/React.createElement("span", null, clip.w && clip.h ? `${clip.w}×${clip.h}` : "")), /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: "flex",
-      gap: 8
-    }
-  }, /*#__PURE__*/React.createElement(Btn, {
-    kind: "solid",
-    onClick: () => {
-      setErr("");
-      openCamera();
+  ), /*#__PURE__*/React.createElement("div", { style: { display: "flex", gap: 8 } }, /*#__PURE__*/React.createElement(Btn, { kind: "solid", onClick: () => {
+    setErr("");
+    openCamera();
+  }, style: { flex: 1 } }, /*#__PURE__*/React.createElement(Camera, { size: 15 }), " Refilm"), /*#__PURE__*/React.createElement("label", { style: { flex: 1 } }, /*#__PURE__*/React.createElement(Btn, { kind: "ghost", as: "span", style: { width: "100%" } }, /*#__PURE__*/React.createElement(Upload, { size: 15 }), " Replace"), /*#__PURE__*/React.createElement("input", { type: "file", accept: "video/*", onChange: pickFile, style: { display: "none" } }))), /*#__PURE__*/React.createElement("div", { style: { display: "flex", gap: 8, marginTop: 8 } }, playUrl && /*#__PURE__*/React.createElement(
+    "a",
+    {
+      href: playUrl,
+      download: `${(ex || "set").replace(/\W+/g, "-").toLowerCase()}-${dshort(clip.ts).replace(/\W+/g, "")}.${/mp4/.test(clip.type || "") ? "mp4" : "webm"}`,
+      style: { flex: 1, textDecoration: "none" }
     },
-    style: {
-      flex: 1
-    }
-  }, /*#__PURE__*/React.createElement(Camera, {
-    size: 15
-  }), " Refilm"), /*#__PURE__*/React.createElement("label", {
-    style: {
-      flex: 1
-    }
-  }, /*#__PURE__*/React.createElement(Btn, {
-    kind: "ghost",
-    as: "span",
-    style: {
-      width: "100%"
-    }
-  }, /*#__PURE__*/React.createElement(Upload, {
-    size: 15
-  }), " Replace"), /*#__PURE__*/React.createElement("input", {
-    type: "file",
-    accept: "video/*",
-    onChange: pickFile,
-    style: {
-      display: "none"
-    }
-  }))), /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: "flex",
-      gap: 8,
-      marginTop: 8
-    }
-  }, playUrl && /*#__PURE__*/React.createElement("a", {
-    href: playUrl,
-    download: `${(ex || "set").replace(/\W+/g, "-").toLowerCase()}-${dshort(clip.ts).replace(/\W+/g, "")}.${/mp4/.test(clip.type || "") ? "mp4" : "webm"}`,
-    style: {
-      flex: 1,
-      textDecoration: "none"
-    }
-  }, /*#__PURE__*/React.createElement(Btn, {
-    kind: "ghost",
-    as: "span",
-    style: {
-      width: "100%",
-      fontSize: 12.5,
-      minHeight: 38
-    }
-  }, "Save to phone")), /*#__PURE__*/React.createElement(Btn, {
-    kind: "ghost",
-    onClick: () => setArmDel(true),
-    style: {
-      flex: 1,
-      fontSize: 12.5,
-      minHeight: 38,
-      color: C.red
-    }
-  }, /*#__PURE__*/React.createElement(Trash2, {
-    size: 14
-  }), " Delete")), armDel && /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: "flex",
-      gap: 8,
-      marginTop: 10
-    }
-  }, /*#__PURE__*/React.createElement(Btn, {
-    kind: "danger",
-    onClick: remove,
-    style: {
-      flex: 1
-    }
-  }, "Delete this video"), /*#__PURE__*/React.createElement(Btn, {
-    kind: "ghost",
-    onClick: () => setArmDel(false),
-    style: {
-      flex: 1
-    }
-  }, "Keep"))), !clip && mode === "idle" && /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 12.5,
-      color: C.faint,
-      lineHeight: 1.55,
-      marginBottom: 14
-    }
-  }, "Keep the camera still and get the whole bar in frame. Clips stay on this device \u2014 nothing is uploaded anywhere \u2014 and are kept small enough to hold a training year of them."), /*#__PURE__*/React.createElement(Btn, {
-    kind: "primary",
-    onClick: openCamera,
-    style: {
-      width: "100%"
-    }
-  }, /*#__PURE__*/React.createElement(Camera, {
-    size: 16
-  }), " Record now"), /*#__PURE__*/React.createElement("label", {
-    style: {
-      display: "block",
-      marginTop: 8
-    }
-  }, /*#__PURE__*/React.createElement(Btn, {
-    kind: "solid",
-    as: "span",
-    style: {
-      width: "100%"
-    }
-  }, /*#__PURE__*/React.createElement(Upload, {
-    size: 15
-  }), " Choose a file"), /*#__PURE__*/React.createElement("input", {
-    type: "file",
-    accept: "video/*",
-    onChange: pickFile,
-    style: {
-      display: "none"
-    }
-  }))), (mode === "camera" || mode === "rec") && /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("video", {
-    ref: camRef,
-    muted: true,
-    playsInline: true,
-    style: {
-      ...frame,
-      transform: facing === "user" ? "scaleX(-1)" : "none"
-    }
-  }), /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: "flex",
-      alignItems: "center",
-      gap: 12,
-      marginTop: 13
-    }
-  }, /*#__PURE__*/React.createElement("span", {
-    style: {
-      fontFamily: MONO,
-      fontSize: 15,
-      fontWeight: 700,
-      minWidth: 48,
-      color: mode === "rec" ? C.red : C.faint,
-      fontVariantNumeric: "tabular-nums"
-    }
-  }, fmtSecs(recSecs)), /*#__PURE__*/React.createElement("div", {
-    style: {
-      flex: 1
-    }
-  }, mode === "rec" ? /*#__PURE__*/React.createElement(Btn, {
-    kind: "danger",
-    onClick: stopRec,
-    style: {
-      width: "100%"
-    }
-  }, "Stop") : /*#__PURE__*/React.createElement(Btn, {
-    kind: "primary",
-    onClick: startRec,
-    style: {
-      width: "100%"
-    }
-  }, "Start recording")), mode === "camera" && /*#__PURE__*/React.createElement(Btn, {
-    kind: "ghost",
-    onClick: flip,
-    style: {
-      minHeight: 42,
-      padding: "8px 12px",
-      fontSize: 12.5
-    }
-  }, "Flip")), mode === "camera" && /*#__PURE__*/React.createElement(Btn, {
-    kind: "ghost",
-    onClick: reset,
-    style: {
-      width: "100%",
-      marginTop: 8,
-      fontSize: 12.5,
-      minHeight: 38
-    }
-  }, "Cancel"), mode === "rec" && /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 11.5,
-      color: C.faint,
-      marginTop: 9,
-      textAlign: "center"
-    }
-  }, "Stops on its own at ", Math.round(CLIP_MAX_SECS / 60), " minutes.")), mode === "preview" && /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("video", {
-    src: url,
-    controls: true,
-    playsInline: true,
-    style: frame
-  }), /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 11.5,
-      color: C.faint,
-      fontFamily: MONO,
-      margin: "9px 2px 14px"
-    }
-  }, fmtBytes(blob ? blob.size : 0), blob && blob.size > CLIP_BIG && canCompress() ? " — will be shrunk on save" : ""), /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: "flex",
-      gap: 8
-    }
-  }, /*#__PURE__*/React.createElement(Btn, {
-    kind: "primary",
-    onClick: save,
-    style: {
-      flex: 1
-    }
-  }, /*#__PURE__*/React.createElement(Check, {
-    size: 16
-  }), " Keep this"), /*#__PURE__*/React.createElement(Btn, {
-    kind: "ghost",
-    onClick: reset,
-    style: {
-      flex: 1
-    }
-  }, "Discard"))), mode === "busy" && /*#__PURE__*/React.createElement("div", {
-    style: {
-      padding: "6px 0 2px"
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontWeight: 700,
-      fontSize: 13.5,
-      marginBottom: 9
-    }
-  }, stage, "\u2026"), /*#__PURE__*/React.createElement("div", {
-    style: {
-      height: 5,
-      borderRadius: 3,
-      background: C.line,
-      overflow: "hidden"
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      height: "100%",
-      borderRadius: 3,
-      background: C.red,
-      width: `${Math.max(3, Math.round(prog * 100))}%`,
-      transition: "width .25s linear"
-    }
-  })), /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 11.5,
-      color: C.faint,
-      marginTop: 9,
-      lineHeight: 1.5
-    }
-  }, "Leave this open until it finishes. A long clip takes as long as the clip itself."), /*#__PURE__*/React.createElement(Btn, {
-    kind: "ghost",
-    onClick: () => {
-      cancelRef.current = true;
+    /*#__PURE__*/React.createElement(Btn, { kind: "ghost", as: "span", style: { width: "100%", fontSize: 12.5, minHeight: 38 } }, "Save to phone")
+  ), /*#__PURE__*/React.createElement(
+    Btn,
+    {
+      kind: "ghost",
+      onClick: () => setArmDel(true),
+      style: { flex: 1, fontSize: 12.5, minHeight: 38, color: C.red }
     },
-    style: {
-      width: "100%",
-      marginTop: 11,
-      fontSize: 12.5,
-      minHeight: 38
-    }
-  }, "Cancel")));
+    /*#__PURE__*/React.createElement(Trash2, { size: 14 }),
+    " Delete"
+  )), armDel && /*#__PURE__*/React.createElement("div", { style: { display: "flex", gap: 8, marginTop: 10 } }, /*#__PURE__*/React.createElement(Btn, { kind: "danger", onClick: remove, style: { flex: 1 } }, "Delete this video"), /*#__PURE__*/React.createElement(Btn, { kind: "ghost", onClick: () => setArmDel(false), style: { flex: 1 } }, "Keep"))), !clip && mode === "idle" && /*#__PURE__*/React.createElement("div", null, canBar && now && now.bar && /*#__PURE__*/React.createElement(BarSpeed, { set: now, sets, unit, hue: hueFor(ex), onClear: () => onBar(void 0) }), /*#__PURE__*/React.createElement("div", { style: { fontSize: 12.5, color: C.faint, lineHeight: 1.55, marginBottom: 14 } }, "Keep the camera still and get the whole bar in frame. Clips stay on this device — nothing is uploaded anywhere — and are kept small enough to hold a training year of them."), /*#__PURE__*/React.createElement(Btn, { kind: "primary", onClick: openCamera, style: { width: "100%" } }, /*#__PURE__*/React.createElement(Camera, { size: 16 }), " Record now"), /*#__PURE__*/React.createElement("label", { style: { display: "block", marginTop: 8 } }, /*#__PURE__*/React.createElement(Btn, { kind: "solid", as: "span", style: { width: "100%" } }, /*#__PURE__*/React.createElement(Upload, { size: 15 }), " Choose a file"), /*#__PURE__*/React.createElement("input", { type: "file", accept: "video/*", onChange: pickFile, style: { display: "none" } }))), (mode === "camera" || mode === "rec") && /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("video", { ref: camRef, muted: true, playsInline: true, style: { ...frame, transform: facing === "user" ? "scaleX(-1)" : "none" } }), /*#__PURE__*/React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 12, marginTop: 13 } }, /*#__PURE__*/React.createElement("span", { style: {
+    fontFamily: MONO,
+    fontSize: 15,
+    fontWeight: 700,
+    minWidth: 48,
+    color: mode === "rec" ? C.red : C.faint,
+    fontVariantNumeric: "tabular-nums"
+  } }, fmtSecs(recSecs)), /*#__PURE__*/React.createElement("div", { style: { flex: 1 } }, mode === "rec" ? /*#__PURE__*/React.createElement(Btn, { kind: "danger", onClick: stopRec, style: { width: "100%" } }, "Stop") : /*#__PURE__*/React.createElement(Btn, { kind: "primary", onClick: startRec, style: { width: "100%" } }, "Start recording")), mode === "camera" && /*#__PURE__*/React.createElement(Btn, { kind: "ghost", onClick: flip, style: { minHeight: 42, padding: "8px 12px", fontSize: 12.5 } }, "Flip")), mode === "camera" && /*#__PURE__*/React.createElement(Btn, { kind: "ghost", onClick: reset, style: { width: "100%", marginTop: 8, fontSize: 12.5, minHeight: 38 } }, "Cancel"), mode === "rec" && /*#__PURE__*/React.createElement("div", { style: { fontSize: 11.5, color: C.faint, marginTop: 9, textAlign: "center" } }, "Stops on its own at ", Math.round(CLIP_MAX_SECS / 60), " minutes.")), mode === "preview" && /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("video", { src: url, controls: true, playsInline: true, style: frame }), /*#__PURE__*/React.createElement("div", { style: { fontSize: 11.5, color: C.faint, fontFamily: MONO, margin: "9px 2px 14px" } }, fmtBytes(blob ? blob.size : 0), blob && blob.size > CLIP_BIG && canCompress() ? " — will be shrunk on save" : ""), /*#__PURE__*/React.createElement("div", { style: { display: "flex", gap: 8 } }, /*#__PURE__*/React.createElement(Btn, { kind: "primary", onClick: save, style: { flex: 1 } }, /*#__PURE__*/React.createElement(Check, { size: 16 }), " Keep this"), /*#__PURE__*/React.createElement(Btn, { kind: "ghost", onClick: reset, style: { flex: 1 } }, "Discard"))), mode === "busy" && /*#__PURE__*/React.createElement("div", { style: { padding: "6px 0 2px" } }, /*#__PURE__*/React.createElement("div", { style: { fontWeight: 700, fontSize: 13.5, marginBottom: 9 } }, stage, "…"), /*#__PURE__*/React.createElement("div", { style: { height: 5, borderRadius: 3, background: C.line, overflow: "hidden" } }, /*#__PURE__*/React.createElement("div", { style: {
+    height: "100%",
+    borderRadius: 3,
+    background: C.red,
+    width: `${Math.max(3, Math.round(prog * 100))}%`,
+    transition: "width .25s linear"
+  } })), /*#__PURE__*/React.createElement("div", { style: { fontSize: 11.5, color: C.faint, marginTop: 9, lineHeight: 1.5 } }, "Leave this open until it finishes. A long clip takes as long as the clip itself."), /*#__PURE__*/React.createElement(
+    Btn,
+    {
+      kind: "ghost",
+      onClick: () => {
+        cancelRef.current = true;
+      },
+      style: { width: "100%", marginTop: 11, fontSize: 12.5, minHeight: 38 }
+    },
+    "Cancel"
+  )));
 }
 function DeviceRow({
   on,
