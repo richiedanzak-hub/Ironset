@@ -1072,6 +1072,59 @@ async function shrinkVideo(blob, onProgress, shouldStop) {
   return new Blob(chunks, { type: mime });
 }
 
+/* COMPRESSION IS A STORAGE PROBLEM, NOT A SAVING PROBLEM.
+
+   Shrinking runs in real time — it is the only way every phone browser can do
+   it — so a forty-second clip off the camera roll cost forty seconds of staring
+   at a progress bar before anything was kept. That is the wrong order. The clip
+   is written at full size first, which takes about a second, and the shrink
+   happens afterwards in the background, one at a time so the phone is not
+   fighting itself. The video is watchable the whole time; when the smaller one
+   is ready it quietly takes its place.
+
+   If the page is closed or backgrounded mid-shrink the original simply stays,
+   which costs space and nothing else — and space is what the pruner is for. */
+const shrinkQ = [];
+let shrinkNow = null;
+const shrinkWatch = new Set();
+const shrinkPing = () => shrinkWatch.forEach((f) => { try { f(); } catch (e) {} });
+const shrinkPending = (id) => shrinkNow === id || shrinkQ.some((j) => j.setId === id);
+function queueShrink(setId, blob, onDone) {
+  // A newer clip for the same set replaces an older job that has not begun.
+  for (let i = shrinkQ.length - 1; i >= 0; i--) if (shrinkQ[i].setId === setId) shrinkQ.splice(i, 1);
+  shrinkQ.push({ setId, blob, onDone });
+  shrinkPing();
+  runShrinkQ();
+}
+async function runShrinkQ() {
+  if (shrinkNow || !shrinkQ.length) return;
+  const job = shrinkQ.shift();
+  shrinkNow = job.setId;
+  shrinkPing();
+  try {
+    const small = await shrinkVideo(job.blob, null, () => false);
+    if (small && small.size > 0 && small.size < job.blob.size) {
+      const meta = await grabThumb(small);
+      await clipSave(job.setId, small, meta.thumb);
+      if (job.onDone) job.onDone({ bytes: small.size, type: small.type,
+        dur: meta.dur, w: meta.w, h: meta.h });
+    }
+  } catch (e) {}
+  shrinkNow = null;
+  shrinkPing();
+  runShrinkQ();
+}
+// Re-renders whatever is showing the state of the queue.
+function useShrinking() {
+  const [, bump] = useState(0);
+  useEffect(() => {
+    const f = () => bump((x) => x + 1);
+    shrinkWatch.add(f);
+    return () => { shrinkWatch.delete(f); };
+  }, []);
+  return { now: shrinkNow, queued: shrinkQ.length };
+}
+
 /* Oldest clips go first when the budget runs out, and the lifter is told which
    ones went. Half the quota, capped — the log itself must never be squeezed
    out by footage. */
@@ -1988,7 +2041,8 @@ function App() {
             <span style={{ fontFamily: DISPLAY, fontWeight: 700, fontSize: 21, letterSpacing: "0.07em", lineHeight: 1 }}>
               IRON<span style={{ color: C.red }}>SET</span>
             </span>
-            <button onClick={() => setShowSettings(true)} style={{ background: C.surface2, border: `1px solid ${C.line2}`,
+            <button onClick={() => setShowSettings(true)} aria-label="Settings"
+              style={{ background: C.surface2, border: `1px solid ${C.line2}`,
               width: 38, height: 38, borderRadius: R.pill, color: C.muted, cursor: "pointer", display: "grid",
               placeItems: "center", WebkitTapHighlightColor: "transparent" }}>
               <Settings size={17} />
@@ -8943,6 +8997,7 @@ function DayTrainer({ state, setState, sel, setSel, models, addExercise, updateE
       <ClipSheet open={!!filming} onClose={() => setFilming(null)}
         setId={filming ? filming.id : null} ex={filming ? filming.ex : sel} set={filming} unit={unit} inputMode={inputMode}
         clip={filming ? (state.clips || {})[filming.id] : null}
+        fullQuality={!!(settings || {}).fullClips}
         onSave={(meta) => saveClip(filming.id, meta)}
         onDelete={() => { dropClip(filming.id); setFilming(null); }} />
 
@@ -9360,6 +9415,7 @@ function HistoryTab({ state, sel, setSel, models, deleteSet, updateSet, deleteEx
       <ClipSheet open={!!filming} onClose={() => setFilming(null)}
         setId={filming ? filming.id : null} ex={cur} set={filming} unit={unit} inputMode={inputMode}
         clip={filming ? clips[filming.id] : null}
+        fullQuality={!!((state.settings || {}).fullClips)}
         onSave={(meta) => { saveClip(filming.id, meta); }}
         onDelete={() => { dropClip(filming.id); setFilming(null); }} />
 
@@ -10247,7 +10303,8 @@ function EditSetSheet({ set, unit, inputMode, onClose, onSave, onDelete }) {
    choose the resolution and bitrate ourselves — or bring one in from the
    camera roll, which gets shrunk on the way in if it is enormous.
 ------------------------------------------------------------------------ */
-function ClipSheet({ open, onClose, setId, ex, set, unit, inputMode, clip, onSave, onDelete }) {
+function ClipSheet({ open, onClose, setId, ex, set, unit, inputMode, clip, fullQuality, onSave, onDelete }) {
+  const shrink = useShrinking();
   const [mode, setMode] = useState("idle");      // idle | camera | preview | busy
   const [blob, setBlob] = useState(null);
   const [url, setUrl] = useState(null);
@@ -10362,15 +10419,7 @@ function ClipSheet({ open, onClose, setId, ex, set, unit, inputMode, clip, onSav
     if (!blob) return;
     cancelRef.current = false;
     setMode("busy"); setErr(""); setProg(0);
-    let b = blob;
-    if (b.size > CLIP_BIG && canCompress()) {
-      setStage("Shrinking — this plays the clip through once");
-      try {
-        const small = await shrinkVideo(b, setProg, () => cancelRef.current);
-        if (small && small.size > 0 && small.size < b.size) b = small;
-      } catch (e) {}
-      if (cancelRef.current) { setMode("preview"); setStage(""); return; }
-    }
+    const b = blob;
     setStage("Saving");
     const meta = await grabThumb(b);
     try {
@@ -10379,7 +10428,12 @@ function ClipSheet({ open, onClose, setId, ex, set, unit, inputMode, clip, onSav
       setErr("Couldn't save the video — this device's storage is full. Free up space in Settings and try again.");
       setMode("preview"); setStage(""); return;
     }
-    onSave({ ex, ts: (set && set.ts) || Date.now(), bytes: b.size, dur: meta.dur, w: meta.w, h: meta.h, type: b.type });
+    const base = { ex, ts: (set && set.ts) || Date.now(), dur: meta.dur, w: meta.w, h: meta.h };
+    onSave({ ...base, bytes: b.size, type: b.type });
+    /* And that is the save done. Making it smaller happens after, with the clip
+       already kept and already watchable. */
+    if (b.size > CLIP_BIG && canCompress() && !fullQuality)
+      queueShrink(setId, b, (patch) => onSave({ ...base, ...patch }));
     reset();
   };
 
@@ -10420,6 +10474,15 @@ function ClipSheet({ open, onClose, setId, ex, set, unit, inputMode, clip, onSav
             <span>{fmtSecs(clip.dur)} · {fmtBytes(clip.bytes)}</span>
             <span>{clip.w && clip.h ? `${clip.w}×${clip.h}` : ""}</span>
           </div>
+          {/* The work that used to happen in front of you, reported rather than
+              waited on. */}
+          {shrinkPending(setId) && (
+            <div style={{ fontSize: 11.5, color: C.faint, lineHeight: 1.5, margin: "-6px 2px 14px" }}>
+              {shrink.now === setId
+                ? "Making this one smaller in the background — it plays through once. Leave the app open and it finishes on its own."
+                : "Queued to be made smaller. Nothing is waiting on it."}
+            </div>
+          )}
 
           <div style={{ display: "flex", gap: 8 }}>
             <Btn kind="solid" onClick={() => { setErr(""); openCamera(); }} style={{ flex: 1 }}><Camera size={15} /> Refilm</Btn>
@@ -10496,7 +10559,8 @@ function ClipSheet({ open, onClose, setId, ex, set, unit, inputMode, clip, onSav
         <div>
           <video src={url} controls playsInline style={frame} />
           <div style={{ fontSize: 11.5, color: C.faint, fontFamily: MONO, margin: "9px 2px 14px" }}>
-            {fmtBytes(blob ? blob.size : 0)}{blob && blob.size > CLIP_BIG && canCompress() ? " — will be shrunk on save" : ""}
+            {fmtBytes(blob ? blob.size : 0)}{blob && blob.size > CLIP_BIG && canCompress() && !fullQuality
+              ? " — kept now, made smaller after" : ""}
           </div>
           <div style={{ display: "flex", gap: 8 }}>
             <Btn kind="primary" onClick={save} style={{ flex: 1 }}><Check size={16} /> Keep this</Btn>
@@ -10757,6 +10821,16 @@ function SettingsSheet({ open, onClose, settings, setSetting, state, setState, o
             <Btn kind="ghost" onClick={() => setArmClips(false)} style={{ flex: 1 }}>Keep them</Btn>
           </div>
         )}
+
+        <div style={{ fontSize: 10.5, color: C.muted, margin: "16px 0 7px", fontWeight: 700 }}>Video off your camera roll</div>
+        <Segmented value={settings.fullClips ? "full" : "small"}
+          onChange={(v) => setSetting("fullClips", v === "full")}
+          options={[{ value: "small", label: "Make it smaller" }, { value: "full", label: "Keep full quality" }]} />
+        <div style={{ fontSize: 11.5, color: C.faint, lineHeight: 1.5, marginTop: 8 }}>
+          {settings.fullClips
+            ? "Clips are kept exactly as filmed. Nothing is re-encoded, so saving is instant — and a minute of 4K can be a few hundred megabytes."
+            : "Saving is instant either way: a clip is kept at full size first, then made smaller in the background. A phone clip of a working set lands near 1.5MB, which is the difference between keeping fifteen videos and keeping a year of them."}
+        </div>
 
         {store && store.quota > 0 && (
           <div style={{ marginTop: 12 }}>
