@@ -771,7 +771,12 @@ function tierColor(d) {
   if (d < 375) return C.cyan;
   if (d < 450) return C.good;
   if (d < 500) return C.amber;
-  return C.red;
+  return C.danger;
+}
+// What the app says when it opens: the hour, in words.
+function greeting(now) {
+  const h = new Date(now || Date.now()).getHours();
+  return h < 5 ? "Still up" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
 }
 function dotsTier(d) {
   if (d == null) return null;
@@ -1496,22 +1501,40 @@ function platesShort(total, bar, denoms) {
 // Direction: a strength-sport instrument. Cool powder-coated steel, chalk-white
 // text, one iron-red accent (the 25kg-plate red). Tabular monospace numerals
 // read like a meet scoreboard; heavy tracked caps read athletic.
+/* ONE VOICE, AND ONE WARNING. Red used to mean three things at once: the app's
+   own accent, the squat, and "careful" — so Delete and Log set were the same
+   colour. Gold is the accent now. It is the warmest thing that can sit on a
+   near-black screen, it reads as the app speaking, and it leaves red to mean
+   only danger. */
 const C = {
-  bg: "#06070B", bg2: "#0C0E15", surface: "#12151E", surface2: "#1A1F2B",
-  line: "#212637", line2: "#2E3547",
-  text: "#F3F2ED", chalk: "#F3F2ED", muted: "#99A1B2", faint: "#5D6578",
-  red: "#FF4A3D", redHi: "#FF7A6B", redSoft: "rgba(255,74,61,0.12)", redLine: "rgba(255,74,61,0.42)",
-  blue: "#5B7CFF", amber: "#F7A93B", good: "#3ED88A", goodHi: "#3ED88A", gold: "#F7A93B",
+  bg: "#07080C", bg2: "#0D1016", surface: "#13161F", surface2: "#1B202C",
+  line: "#232839", line2: "#30374A",
+  text: "#F5F1E6", chalk: "#F5F1E6", muted: "#9AA2B4", faint: "#5F667A",
+  gold: "#F2B23C", goldHi: "#FFD478", goldSoft: "rgba(242,178,60,0.12)", goldLine: "rgba(242,178,60,0.42)",
+  danger: "#FF4A3D", dangerLine: "rgba(255,74,61,0.45)",
+  blue: "#5B7CFF", amber: "#E8863C", good: "#3ED88A", goodHi: "#3ED88A",
   violet: "#8B6FFF", cyan: "#2ED3C6", slate: "#7C879B",
 };
 // Every lift owns a colour, and keeps it everywhere it appears — its trend line, its
 // sparkline, its badge, the dot beside its name in a list. Three screens deep you
 // should know which lift a chart belongs to before you read the label.
-const LIFT_HUE = { "Squat": C.red, "Bench Press": C.violet, "Deadlift": C.amber, "Overhead Press": C.cyan };
+/* Deadlift and the overhead press move off amber and cyan: with gold as the
+   app's accent, an amber deadlift line was the same colour as every button. */
+/* Keyed on the names people actually give the competition lifts, not just the
+   four generic ones: a "Competition Bench" that falls through to the accessory
+   cycle comes out lime, and then the colour means nothing. */
+const LIFT_HUE = (() => {
+  const m = {}, put = (hue, names) => names.forEach((n) => { m[n] = hue; });
+  put(C.danger, ["Squat", "Low-Bar Squat", "High-Bar Squat", "Back Squat", "Competition Squat"]);
+  put(C.violet, ["Bench Press", "Competition Bench", "Bench", "Barbell Bench Press"]);
+  put(C.cyan, ["Deadlift", "Conventional Deadlift", "Sumo Deadlift", "Competition Deadlift"]);
+  put(C.blue, ["Overhead Press", "Strict Press", "Military Press"]);
+  return m;
+})();
 // Deliberately excludes the four main-lift hues: an accessory that comes out the same
 // amber as your deadlift makes the colour mean nothing. It also leaves out the green
 // the calendar uses for a day you trained, so a dot never means two things at once.
-const HUE_CYCLE = [C.blue, "#E06AA8", "#9BD15B", C.slate, "#C98BE8", "#4FBFA8"];
+const HUE_CYCLE = ["#E06AA8", "#9BD15B", C.slate, "#C98BE8", "#7FA3D1", "#D98C6A"];
 // A variation inherits its parent's colour, because that is the question it answers:
 // a Pause Squat line is only interesting next to the Squat line it feeds.
 function hueFor(name, state) {
@@ -1532,7 +1555,7 @@ const tint = (hex, a) => {
 };
 // gradient system — colour carries meaning, dark ground keeps it serious
 const G = {
-  red:   "linear-gradient(135deg, #FF6B54 0%, #D62B1C 100%)",
+  gold:  "linear-gradient(135deg, #FFD478 0%, #D8901A 100%)",
   blue:  "linear-gradient(135deg, #7C97FF 0%, #3A4FD8 100%)",
   amber: "linear-gradient(135deg, #FFC978 0%, #E08A0B 100%)",
   green: "linear-gradient(135deg, #6BEBAA 0%, #17A362 100%)",
@@ -1559,10 +1582,10 @@ function Btn({ children, onClick, kind = "ghost", style, disabled, as }) {
   const kinds = {
     primary: disabled
       ? { background: "rgba(255,255,255,0.04)", color: C.faint, borderColor: C.line }
-      : { background: G.red, color: "#fff", boxShadow: "0 8px 22px -10px rgba(255,74,61,0.7)" },
+      : { background: G.gold, color: "#1A1205", boxShadow: "0 8px 22px -10px rgba(242,178,60,0.55)" },
     solid: { background: C.surface2, color: C.text, borderColor: C.line2, opacity: disabled ? 0.45 : 1 },
     ghost: { background: "transparent", color: disabled ? C.faint : C.text, borderColor: C.line2 },
-    danger: { background: "transparent", color: C.red, borderColor: C.redLine, opacity: disabled ? 0.45 : 1 },
+    danger: { background: "transparent", color: C.danger, borderColor: C.dangerLine, opacity: disabled ? 0.45 : 1 },
   };
   const press = disabled ? {} : { onPointerDown: () => setDown(true), onPointerUp: () => setDown(false),
     onPointerLeave: () => setDown(false), onPointerCancel: () => setDown(false) };
@@ -1586,7 +1609,7 @@ function Chip({ active, children, onClick, sm }) {
       padding: sm ? "6px 11px" : "9px 16px", minHeight: sm ? 28 : 38,
       cursor: "pointer", whiteSpace: "nowrap", WebkitTapHighlightColor: "transparent",
       transition: "background .15s ease, color .15s ease, border-color .15s ease",
-      background: active ? G.red : "rgba(255,255,255,0.03)", color: active ? "#fff" : C.muted,
+      background: active ? G.gold : "rgba(255,255,255,0.03)", color: active ? "#fff" : C.muted,
       border: `1px solid ${active ? "transparent" : C.line}`,
       boxShadow: "none",
     }}>{children}</button>
@@ -1682,8 +1705,8 @@ function SectionHead({ children, accent, right, sub }) {
     <div style={{ marginBottom: 12 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
         <span style={{ display: "inline-flex", alignItems: "center", gap: 9 }}>
-          <span style={{ width: 3, height: 14, borderRadius: 2, background: accent || C.red,
-            boxShadow: `0 0 10px ${accent || C.red}88` }} />
+          <span style={{ width: 3, height: 14, borderRadius: 2, background: accent || C.gold,
+            boxShadow: `0 0 10px ${accent || C.gold}88` }} />
           <span style={label}>{children}</span>
         </span>
         {right}
@@ -1702,7 +1725,7 @@ function SectionHead({ children, accent, right, sub }) {
 // One sentence the app wants you to read, with a dot that says how to take it.
 function Callout({ tone = "muted", children, style }) {
   const col = tone === "warn" ? C.gold : tone === "good" ? C.good
-    : tone === "bad" ? C.red : tone === "info" ? C.blue : C.muted;
+    : tone === "bad" ? C.gold : tone === "info" ? C.blue : C.muted;
   return (
     <div style={{ display: "flex", alignItems: "flex-start", gap: 9, padding: "8px 11px",
       borderRadius: R.ctrl, background: tint(col, 0.07), border: `1px solid ${tint(col, 0.22)}`,
@@ -1796,7 +1819,7 @@ function Spark({ points, color, w = 96, h = 34 }) {
 
 // Progress as a ring. The gradient runs cool-to-hot around the arc so the value reads
 // before the numeral does.
-function Ring({ value, max = 100, size = 112, stroke = 9, color = C.red, trail = "rgba(255,255,255,0.06)", children }) {
+function Ring({ value, max = 100, size = 112, stroke = 9, color = C.gold, trail = "rgba(255,255,255,0.06)", children }) {
   const uid = useMemo(() => "r" + Math.random().toString(36).slice(2, 8), []);
   const r = (size - stroke) / 2, c = 2 * Math.PI * r;
   const pct = Math.max(0, Math.min(1, (value || 0) / (max || 1)));
@@ -1822,7 +1845,7 @@ function Ring({ value, max = 100, size = 112, stroke = 9, color = C.red, trail =
 
 // Discrete bars for a short series — a week of sessions, a week of readiness. The last
 // bar is the live one and carries full colour; the rest recede.
-function MiniBars({ values, color = C.red, h = 30, gap = 3, labels }) {
+function MiniBars({ values, color = C.gold, h = 30, gap = 3, labels }) {
   const vs = values || [];
   if (!vs.length) return <div style={{ height: h }} />;
   const hi = Math.max.apply(null, vs.map((v) => v || 0)) || 1;
@@ -1847,7 +1870,7 @@ function MiniBars({ values, color = C.red, h = 30, gap = 3, labels }) {
 
 // A half-dial built from discrete ticks rather than a solid arc, so it reads as a
 // gauge on an instrument instead of a loading spinner.
-function ArcGauge({ value, max = 100, color = C.red, size = 168, ticks = 36, children }) {
+function ArcGauge({ value, max = 100, color = C.gold, size = 168, ticks = 36, children }) {
   const pct = Math.max(0, Math.min(1, (value || 0) / (max || 1)));
   const lit = Math.round(pct * ticks);
   const R0 = size / 2, inner = R0 - 20;
@@ -2010,7 +2033,7 @@ function smoothPath(pts) {
   }
   return d;
 }
-function LineChart({ data, color = C.red, height = 176, unit = "", zero }) {
+function LineChart({ data, color = C.gold, height = 176, unit = "", zero }) {
   const uid = useMemo(() => "c" + Math.random().toString(36).slice(2, 8), []);
   if (!data || data.length === 0)
     return <div style={{ color: C.faint, fontSize: 13, padding: "36px 4px", textAlign: "center" }}>No data yet — log a set to start your trend.</div>;
@@ -2360,7 +2383,7 @@ function App() {
         <div style={{ padding: "calc(16px + env(safe-area-inset-top, 0px)) 18px 4px" }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
             <span style={{ fontFamily: DISPLAY, fontWeight: 700, fontSize: 21, letterSpacing: "0.07em", lineHeight: 1 }}>
-              IRON<span style={{ color: C.red }}>SET</span>
+              IRON<span style={{ color: C.gold }}>SET</span>
             </span>
             <button onClick={() => setShowSettings(true)} aria-label="Settings"
               style={{ background: C.surface2, border: `1px solid ${C.line2}`,
@@ -2375,12 +2398,14 @@ function App() {
               down and gives the set those eighty pixels instead. */}
           {tab !== "train" && (
             <div style={{ marginTop: 13 }}>
-              <div style={{ fontFamily: SANS, fontWeight: 800, fontSize: 25, letterSpacing: "-0.03em",
-                lineHeight: 1.05, color: C.text }}>
-                {(tabs.find((x) => x.id === tab) || {}).label}
+              {/* The date first, small, then the greeting large: you are told when
+                  you are before you are told what you are looking at. */}
+              <div style={{ ...label2, color: C.faint, marginBottom: 6 }}>
+                {new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}
               </div>
-              <div style={{ ...label2, color: C.faint, marginTop: 6 }}>
-                {new Date().toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" })}
+              <div style={{ fontFamily: SANS, fontWeight: 800, fontSize: 26, letterSpacing: "-0.03em",
+                lineHeight: 1.05, color: C.text }}>
+                {tab === "dash" ? greeting() : (tabs.find((x) => x.id === tab) || {}).label}
               </div>
             </div>
           )}
@@ -2429,7 +2454,7 @@ function App() {
                 alignItems: "center", gap: 3, padding: "8px 10px", borderRadius: R.pill, border: "none",
                 background: a ? C.surface2 : "transparent", cursor: "pointer",
                 WebkitTapHighlightColor: "transparent", transition: "background .16s ease" }}>
-                <I size={18} style={{ color: a ? C.red : C.faint }} />
+                <I size={18} style={{ color: a ? C.gold : C.faint }} />
                 <span style={{ fontFamily: SANS, fontSize: 10, fontWeight: 700, letterSpacing: "0.01em",
                   color: a ? C.text : C.faint }}>{t.label}</span>
               </button>
@@ -4486,7 +4511,7 @@ function Onboarding({ onDone, unit }) {
       color: C.text, marginBottom: 12, position: "relative", overflow: "hidden", boxShadow: ELEV,
       WebkitTapHighlightColor: "transparent" }}>
       <div style={{ position: "absolute", inset: 0, pointerEvents: "none",
-        background: `radial-gradient(120% 100% at 0% 0%, ${accent || C.red}22, transparent 66%)` }} />
+        background: `radial-gradient(120% 100% at 0% 0%, ${accent || C.gold}22, transparent 66%)` }} />
       <div style={{ position: "relative" }}>
         <div style={{ fontWeight: 800, fontSize: 16, letterSpacing: "-0.01em" }}>{title}</div>
         <div style={{ fontSize: 12.5, color: C.muted, marginTop: 5, lineHeight: 1.55 }}>{desc}</div>
@@ -4527,11 +4552,11 @@ function Onboarding({ onDone, unit }) {
       backgroundImage: `radial-gradient(680px 420px at 6% -4%, rgba(91,124,255,0.22), transparent 62%), radial-gradient(560px 380px at 104% 2%, rgba(255,74,61,0.18), transparent 60%)` }}>
       <div style={{ maxWidth: 460, margin: "0 auto", width: "100%" }}>
         <div style={{ fontFamily: DISPLAY, fontWeight: 700, fontSize: 40, letterSpacing: "0.1em", textAlign: "center",
-          textShadow: `0 0 44px ${C.red}55` }}>IRON<span style={{ color: C.red }}>SET</span></div>
+          textShadow: `0 0 44px ${C.gold}55` }}>IRON<span style={{ color: C.gold }}>SET</span></div>
         {step === "style" ? (
           <>
             <div style={{ textAlign: "center", color: C.muted, fontSize: 13.5, margin: "8px 0 22px", lineHeight: 1.5 }}>How do you train? You can switch anytime in settings.</div>
-            {opt("RPE-based", "Prescribe by reps and RPE — the app suggests your load and learns from how each set feels.", () => goSeed({ trainingMode: "rpe", inputMode: "rpe", onboarded: true }), C.red)}
+            {opt("RPE-based", "Prescribe by reps and RPE — the app suggests your load and learns from how each set feels.", () => goSeed({ trainingMode: "rpe", inputMode: "rpe", onboarded: true }), C.gold)}
             {opt("Percentage-based", "Prescribe by reps and a % of your max — old-school 1RM-percentage style.", () => setStep("max"), C.blue)}
           </>
         ) : step === "max" ? (
@@ -4553,7 +4578,7 @@ function Onboarding({ onDone, unit }) {
             {/* The big three stays UNSET rather than being written down, so it
                 keeps matching whatever you end up calling your squat. */}
             {opt("The big three", "Squat, bench and deadlift. The dashboard leads with your total.",
-              () => setStep("door"), C.red)}
+              () => setStep("door"), C.gold)}
             {opt("Everything I train", "Every main lift, equal billing — and lifts you add later join on their own.",
               () => { setChosen((c) => ({ ...c, focus: FOCUS_ALL })); setStep("door"); }, C.blue)}
             <div style={{ textAlign: "center", color: C.faint, fontSize: 12.5, margin: "6px 0 11px", lineHeight: 1.5 }}>
@@ -4570,7 +4595,7 @@ function Onboarding({ onDone, unit }) {
             <div style={{ textAlign: "center", color: C.muted, fontSize: 13.5, margin: "8px 0 22px", lineHeight: 1.5 }}>
               Last thing. Where do you want to start?
             </div>
-            {opt("Build me a block", `Six questions — days, equipment, what you are training for — and it picks from ${PROGRAMS.length} structures and explains why.`, () => leave("coach"), C.red)}
+            {opt("Build me a block", `Six questions — days, equipment, what you are training for — and it picks from ${PROGRAMS.length} structures and explains why.`, () => leave("coach"), C.gold)}
             {opt("Choose it myself", `Browse all ${PROGRAMS.length}, filtered by the days you can train.`, () => leave("picker"), C.blue)}
             {opt("Just log", "No plan. Open Train, pick a lift, log a set — the loads still come from your own numbers.", () => leave("train"), C.amber)}
           </>
@@ -4608,7 +4633,7 @@ function Onboarding({ onDone, unit }) {
                     </div>
                   </div>
                 ))}
-                <button onClick={() => addRow(name)} style={{ background: "none", border: "none", color: C.red, fontWeight: 800, fontSize: 12, cursor: "pointer", padding: 0 }}>+ Add another set</button>
+                <button onClick={() => addRow(name)} style={{ background: "none", border: "none", color: C.gold, fontWeight: 800, fontSize: 12, cursor: "pointer", padding: 0 }}>+ Add another set</button>
               </div>
             ))}
             <Btn kind="primary" onClick={() => finish(true)} style={{ width: "100%", marginTop: 4 }}>{anySeed ? "Calibrate & start" : "Continue"}</Btn>
@@ -4659,7 +4684,7 @@ function TotalSheet({ open, onClose, analysis, models, unit, onEdit }) {
             <div style={{ display: "flex", justifyContent: "space-between", marginTop: 5, fontSize: 11.5 }}>
               <span style={{ color: C.faint }}>{share}% of total</span>
               {d != null && Math.round(d) !== 0 && (
-                <span style={{ color: d > 0 ? C.good : C.red, fontWeight: 700 }}>
+                <span style={{ color: d > 0 ? C.good : C.gold, fontWeight: 700 }}>
                   {d > 0 ? "▲" : "▼"} {fmt(Math.abs(Math.round(d)))} in 30 days
                 </span>
               )}
@@ -4884,7 +4909,7 @@ function CustomizeSheet({ open, onClose, state, setState, models, analysis }) {
                 style={{ width: 18, height: 18, borderRadius: 6, flexShrink: 0, display: "grid", padding: 0,
                   placeItems: "center", cursor: "pointer", WebkitTapHighlightColor: "transparent",
                   border: `1px solid ${on ? "transparent" : C.line2}`,
-                  background: on ? C.red : "rgba(255,255,255,0.03)" }}>
+                  background: on ? C.gold : "rgba(255,255,255,0.03)" }}>
                 {on && <Check size={12} style={{ color: "#fff" }} />}
               </button>
               <span style={{ flex: 1, minWidth: 0, opacity: on ? 1 : 0.45 }}>
@@ -4965,7 +4990,7 @@ function CustomizeSheet({ open, onClose, state, setState, models, analysis }) {
       {lifts(allOn ? mains : focusSel, toggleFocus, "Nothing logged yet.")}
       <div style={{ display: "flex", gap: 14, marginTop: 11, flexWrap: "wrap" }}>
         <button onClick={() => set("focus", FOCUS_ALL)} style={{ background: "none", border: "none",
-          color: allOn ? C.red : C.muted, fontWeight: 800, fontSize: 11.5, cursor: "pointer", padding: 0 }}>
+          color: allOn ? C.gold : C.muted, fontWeight: 800, fontSize: 11.5, cursor: "pointer", padding: 0 }}>
           All of them
         </button>
         {FO.named && (
@@ -5235,7 +5260,7 @@ function DashboardTab({ state, models, analysis, unit, setTab, setState, setSel,
               <span style={{ fontFamily: SANS, fontSize: 15, color: C.muted, fontWeight: 700 }}>{unit}</span>
               {up && (
                 <span style={{ marginLeft: "auto", fontFamily: MONO, fontSize: 12, fontWeight: 700,
-                  color: analysis.totalDelta > 0 ? C.good : C.red }}>
+                  color: analysis.totalDelta > 0 ? C.good : C.gold }}>
                   {analysis.totalDelta > 0 ? "▲" : "▼"} {fmt(Math.abs(Math.round(analysis.totalDelta)))} in 30d
                 </span>
               )}
@@ -5263,7 +5288,7 @@ function DashboardTab({ state, models, analysis, unit, setTab, setState, setSel,
                   </span>
                   <span style={{ fontFamily: MONO, fontSize: 10.5, width: 46, textAlign: "right", flexShrink: 0,
                     color: pt.delta == null || Math.round(pt.delta) === 0 ? C.faint
-                      : pt.delta > 0 ? C.good : C.red }}>
+                      : pt.delta > 0 ? C.good : C.gold }}>
                     {pt.delta == null || Math.round(pt.delta) === 0 ? "—"
                       : `${pt.delta > 0 ? "+" : "−"}${fmt(Math.abs(Math.round(pt.delta)))}`}
                   </span>
@@ -5316,7 +5341,7 @@ function DashboardTab({ state, models, analysis, unit, setTab, setState, setSel,
         </div>
     ) : null,
     trend: trendSeries.length > 0 ? (
-      <Card accent={C.red}>
+      <Card accent={C.gold}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 2 }}>
           <span style={{ ...label, fontSize: 9.5 }}>Strength trend</span>
           <button onClick={openCustomize} style={{ background: "none", border: "none", padding: 0,
@@ -5364,10 +5389,14 @@ function DashboardTab({ state, models, analysis, unit, setTab, setState, setSel,
         <React.Fragment key={k}>{SECTIONS[k]}</React.Fragment>
       ))}
 
-      <button onClick={openCustomize} style={{ background: "none", border: "none", color: C.faint,
-        fontWeight: 800, fontSize: 11.5, cursor: "pointer", padding: "2px 0", alignSelf: "center",
-        WebkitTapHighlightColor: "transparent" }}>Customize this screen</button>
-      <Btn kind="primary" onClick={() => setTab("train")} style={{ width: "100%" }}>Start training →</Btn>
+      {/* Choosing what this screen shows was a grey sentence under everything.
+          It is a control, so it looks like one. */}
+      <div style={{ display: "flex", gap: 9 }}>
+        <Btn kind="ghost" onClick={openCustomize} style={{ flex: "0 0 auto", minHeight: 50 }}>
+          <Settings size={15} /> Customize
+        </Btn>
+        <Btn kind="primary" onClick={() => setTab("train")} style={{ flex: 1 }}>Start training →</Btn>
+      </div>
       <ReadinessSheet open={why} onClose={() => setWhy(false)} rows={fresh} cap={cap} />
       <TotalSheet open={showTotal} onClose={() => setShowTotal(false)} analysis={analysis} models={models}
         unit={unit} onEdit={() => { setShowTotal(false); openCustomize(); }} />
@@ -5388,7 +5417,7 @@ function ReadinessStrip({ value, onChange }) {
           <button key={v} onClick={() => onChange(v)} style={{
             flex: 1, minWidth: 0, height: 42, borderRadius: 10, cursor: "pointer",
             border: `1px solid ${on ? "transparent" : C.line}`,
-            background: on ? G.red : "rgba(255,255,255,0.03)",
+            background: on ? G.gold : "rgba(255,255,255,0.03)",
             color: on ? "#fff" : C.faint, fontFamily: MONO, fontSize: 13, fontWeight: 700,
             WebkitTapHighlightColor: "transparent", padding: 0,
             transition: "background .14s ease, color .14s ease" }}>{v}</button>
@@ -5421,7 +5450,7 @@ function CheckinCard({ state, setState, sel, dateStr }) {
           <span style={{ ...label, fontSize: 9.5 }}>{day === todayStr() ? "Today's check-in" : "Check-in · " + dshort(tsFromDateStr(day))}</span>
         </span>
         {ck && <button onClick={() => setOpen((v) => !v)} style={{ background: "none", border: "none",
-          color: C.red, fontWeight: 800, fontSize: 11.5, cursor: "pointer", padding: 0 }}>{open ? "Done" : "Change"}</button>}
+          color: C.gold, fontWeight: 800, fontSize: 11.5, cursor: "pointer", padding: 0 }}>{open ? "Done" : "Change"}</button>}
       </div>
 
       {!editing ? (
@@ -5673,7 +5702,7 @@ function SlotCard({ slot, onChange, onDelete, onRename, tag, grouped, groupFirst
                   justifyContent: "space-between", alignItems: "center" }}>
                   <span>After the top set</span>
                   <button onClick={() => up({ bo: slot.bo ? null : { sets: 2, reps: 5, mode: slot.mode, val: slot.mode === "pct" ? 70 : slot.mode === "rir" ? 3 : 7 } })}
-                    style={{ background: "none", border: "none", color: C.red, fontWeight: 800,
+                    style={{ background: "none", border: "none", color: C.gold, fontWeight: 800,
                       fontSize: 11, cursor: "pointer", padding: 0, letterSpacing: "0.04em" }}>
                     {slot.bo ? "Remove back-offs" : "+ Back-offs"}
                   </button>
@@ -5713,7 +5742,7 @@ function SlotCard({ slot, onChange, onDelete, onRename, tag, grouped, groupFirst
                         <span style={{ fontSize: 10.5, color: C.muted, fontWeight: 700 }}>Back-offs run on</span>
                         {slot.bo.lift && slot.bo.lift !== slot.ex && (
                           <button onClick={() => up({ bo: { ...slot.bo, lift: null } })}
-                            style={{ background: "none", border: "none", color: C.red, fontWeight: 800,
+                            style={{ background: "none", border: "none", color: C.gold, fontWeight: 800,
                               fontSize: 11, cursor: "pointer", padding: 0 }}>Same as above</button>
                         )}
                       </div>
@@ -5923,11 +5952,11 @@ function MonthCalendar({ y, m, sel, onSel, onShift, program, loggedDays, state }
               aria-label={d.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }) + ", " + said}
               style={{
               aspectRatio: "1", borderRadius: 10, cursor: "pointer", padding: 0, position: "relative",
-              border: isToday && !isSel ? `1px solid ${C.red}`
+              border: isToday && !isSel ? `1px solid ${C.gold}`
                 : isSel ? "1px solid transparent"
                 : kind === "missed" ? "1px dashed rgba(255,255,255,0.17)"
                 : "1px solid rgba(255,255,255,0.05)",
-              background: isSel ? G.red : (did ? "rgba(255,255,255,0.07)" : "transparent"),
+              background: isSel ? G.gold : (did ? "rgba(255,255,255,0.07)" : "transparent"),
               color: isSel ? "#fff" : kind === "rest" ? C.faint : kind === "missed" ? C.muted : C.text,
               fontFamily: MONO, fontSize: 12.5, fontWeight: isSel ? 700 : 500,
               display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 2,
@@ -5946,9 +5975,9 @@ function MonthCalendar({ y, m, sel, onSel, onShift, program, loggedDays, state }
         })}
       </div>
       <div style={{ display: "flex", gap: 13, marginTop: 13, justifyContent: "center", flexWrap: "wrap" }}>
-        {[["trained", { background: C.red }, { background: C.violet }],
-          ["missed", { border: `1px solid ${tint(C.red, 0.7)}` }, { border: `1px solid ${tint(C.violet, 0.7)}` }],
-          ["ahead", { background: C.red, opacity: 0.5 }, { background: C.violet, opacity: 0.5 }]].map(([t, a, b]) => (
+        {[["trained", { background: C.gold }, { background: C.violet }],
+          ["missed", { border: `1px solid ${tint(C.gold, 0.7)}` }, { border: `1px solid ${tint(C.violet, 0.7)}` }],
+          ["ahead", { background: C.gold, opacity: 0.5 }, { background: C.violet, opacity: 0.5 }]].map(([t, a, b]) => (
           <span key={t} style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11, color: C.faint }}>
             <span style={{ display: "inline-flex", gap: 2 }}>
               <span style={{ width: 5, height: 5, borderRadius: 99, boxSizing: "border-box", ...a }} />
@@ -6141,7 +6170,7 @@ function LibrarySheet({ open, onClose, program, library, onSave, onLoad, onRenam
                     display: "inline-flex", alignItems: "center", gap: 5 }}><Pencil size={12} /> Rename</button>
                   <button onClick={() => { if (armed === e.id) { onDelete(e.id); setOpenId(null); setArmed(null); }
                       else setArmed(e.id); }}
-                    style={{ background: "none", border: "none", color: C.red, fontWeight: 800, fontSize: 11.5,
+                    style={{ background: "none", border: "none", color: C.gold, fontWeight: 800, fontSize: 11.5,
                       cursor: "pointer", padding: 0, marginLeft: "auto", display: "inline-flex",
                       alignItems: "center", gap: 5 }}>
                     <Trash2 size={12} /> {armed === e.id ? "Tap again to delete" : "Delete"}
@@ -6161,9 +6190,9 @@ function ResetSheet({ open, onClose, weekLabel, onClearWeek, onTrimAfter, onStar
   useEffect(() => { if (!open) setArmed(false); }, [open]);
   const row = (title, desc, onClick, danger) => (
     <button onClick={onClick} style={{ width: "100%", textAlign: "left", background: G.card,
-      border: `1px solid ${danger ? C.redLine : C.line2}`, borderRadius: R.surface, padding: "14px 15px",
+      border: `1px solid ${danger ? C.dangerLine : C.line2}`, borderRadius: R.surface, padding: "14px 15px",
       cursor: "pointer", color: C.text, marginBottom: 9, WebkitTapHighlightColor: "transparent" }}>
-      <div style={{ fontWeight: 800, fontSize: 14, color: danger ? C.red : C.text }}>{title}</div>
+      <div style={{ fontWeight: 800, fontSize: 14, color: danger ? C.danger : C.text }}>{title}</div>
       <div style={{ fontSize: 12, color: C.muted, marginTop: 4, lineHeight: 1.5 }}>{desc}</div>
     </button>
   );
@@ -6202,9 +6231,9 @@ function DaySheet({ open, onClose, dateStr, days, onArm, onShift, onClear }) {
   const nice = dayStart(dateStr).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
   const row = (title, desc, onClick, danger) => (
     <button onClick={onClick} style={{ width: "100%", textAlign: "left", background: G.card,
-      border: `1px solid ${danger ? C.redLine : C.line2}`, borderRadius: R.surface, padding: "13px 15px",
+      border: `1px solid ${danger ? C.dangerLine : C.line2}`, borderRadius: R.surface, padding: "13px 15px",
       cursor: "pointer", color: C.text, marginBottom: 8, WebkitTapHighlightColor: "transparent" }}>
-      <div style={{ fontWeight: 800, fontSize: 14, color: danger ? C.red : C.text }}>{title}</div>
+      <div style={{ fontWeight: 800, fontSize: 14, color: danger ? C.danger : C.text }}>{title}</div>
       <div style={{ fontSize: 12, color: C.muted, marginTop: 3, lineHeight: 1.5 }}>{desc}</div>
     </button>
   );
@@ -6266,9 +6295,9 @@ function ConflictSheet({ open, onClose, conflict, days, onResolve }) {
   const verb = conflict.kind === "move" ? "Moving" : "Copying";
   const row = (title, desc, mode, danger) => (
     <button onClick={() => { onResolve(mode); onClose(); }} style={{ width: "100%", textAlign: "left",
-      background: G.card, border: `1px solid ${danger ? C.redLine : C.line2}`, borderRadius: R.surface,
+      background: G.card, border: `1px solid ${danger ? C.dangerLine : C.line2}`, borderRadius: R.surface,
       padding: "13px 15px", cursor: "pointer", color: C.text, marginBottom: 8, WebkitTapHighlightColor: "transparent" }}>
-      <div style={{ fontWeight: 800, fontSize: 14, color: danger ? C.red : C.text }}>{title}</div>
+      <div style={{ fontWeight: 800, fontSize: 14, color: danger ? C.danger : C.text }}>{title}</div>
       <div style={{ fontSize: 12, color: C.muted, marginTop: 3, lineHeight: 1.5 }}>{desc}</div>
     </button>
   );
@@ -6466,7 +6495,7 @@ function CoachSheet({ open, onClose, state, models, onGenerate, unit }) {
           <div style={{ display: "flex", gap: 4, marginBottom: 16 }}>
             {live.map((_, i) => (
               <span key={i} style={{ flex: 1, height: 3, borderRadius: 2,
-                background: i <= step ? C.red : C.line2 }} />
+                background: i <= step ? C.gold : C.line2 }} />
             ))}
           </div>
           <div style={{ fontWeight: 800, fontSize: 18, letterSpacing: "-0.02em", marginBottom: 4 }}>{cur.q}</div>
@@ -6481,14 +6510,14 @@ function CoachSheet({ open, onClose, state, models, onGenerate, unit }) {
               <button key={o.v}
                 onClick={() => { if (multi) { toggle(o.v); return; }
                   setAns((a) => ({ ...a, [cur.id]: o.v })); setStep((s) => s + 1); }}
-                style={{ width: "100%", textAlign: "left", background: lit ? tint(C.red, 0.1) : G.card,
-                  border: `1px solid ${lit ? tint(C.red, 0.45) : C.line2}`, borderRadius: R.surface,
+                style={{ width: "100%", textAlign: "left", background: lit ? tint(C.gold, 0.1) : G.card,
+                  border: `1px solid ${lit ? tint(C.gold, 0.45) : C.line2}`, borderRadius: R.surface,
                   padding: "13px 15px", cursor: "pointer", color: C.text, marginBottom: 8,
                   display: "flex", alignItems: "center", gap: 11, WebkitTapHighlightColor: "transparent" }}>
                 {multi && (
                   <span style={{ width: 19, height: 19, borderRadius: 6, flexShrink: 0, display: "grid",
                     placeItems: "center", border: `1px solid ${on ? "transparent" : C.line2}`,
-                    background: on ? C.red : "rgba(255,255,255,0.03)" }}>
+                    background: on ? C.gold : "rgba(255,255,255,0.03)" }}>
                     {on && <Check size={13} style={{ color: "#fff" }} />}
                   </span>
                 )}
@@ -6531,9 +6560,9 @@ function CoachSheet({ open, onClose, state, models, onGenerate, unit }) {
             </div>
           )}
           {picks.map((r, i) => (
-            <div key={r.t.id} style={{ border: `1px solid ${i ? C.line : tint(C.red, 0.45)}`,
-              background: i ? "none" : tint(C.red, 0.07), borderRadius: R.surface, padding: 15, marginBottom: 10 }}>
-              {i === 0 && <div style={{ ...label, fontSize: 9, color: C.red, marginBottom: 7 }}>My pick</div>}
+            <div key={r.t.id} style={{ border: `1px solid ${i ? C.line : tint(C.gold, 0.45)}`,
+              background: i ? "none" : tint(C.gold, 0.07), borderRadius: R.surface, padding: 15, marginBottom: 10 }}>
+              {i === 0 && <div style={{ ...label, fontSize: 9, color: C.gold, marginBottom: 7 }}>My pick</div>}
               <div style={{ fontWeight: 800, fontSize: 16, letterSpacing: "-0.02em" }}>{r.t.name}</div>
               <div style={{ fontSize: 12.5, color: C.muted, marginTop: 5, lineHeight: 1.5 }}>{r.t.blurb}</div>
               {i === 0 && (
@@ -6662,7 +6691,7 @@ function ProgramPicker({ open, onClose, state, days, onGenerate }) {
   const chip = (on, label, onClick) => (
     <button key={label} onClick={onClick} style={{ fontFamily: SANS, fontWeight: 600, fontSize: 11.5,
       borderRadius: R.pill, padding: "6px 11px", minHeight: 28, cursor: "pointer", whiteSpace: "nowrap",
-      WebkitTapHighlightColor: "transparent", background: on ? G.red : "rgba(255,255,255,0.03)",
+      WebkitTapHighlightColor: "transparent", background: on ? G.gold : "rgba(255,255,255,0.03)",
       color: on ? "#fff" : C.muted, border: `1px solid ${on ? "transparent" : C.line}` }}>{label}</button>
   );
 
@@ -7011,6 +7040,12 @@ function TrainTab({ state, setState, setSel, sel: selLift, models, addExercise, 
 
   const shift = (d) => setCur((c) => { const n = new Date(c.y, c.m + d, 1); return { y: n.getFullYear(), m: n.getMonth() }; });
   const jumpToday = () => { const d = new Date(); setCur({ y: d.getFullYear(), m: d.getMonth() }); setDay(todayStr()); };
+  /* One shape for every door on this screen: a bordered pill with a word in it.
+     Nothing important is a glyph on its own. */
+  const pillBtn = { display: "inline-flex", alignItems: "center", gap: 6, height: 32,
+    padding: "0 12px", borderRadius: R.pill, border: `1px solid ${C.line2}`,
+    background: "rgba(255,255,255,0.03)", color: C.text, fontFamily: SANS, fontWeight: 700,
+    fontSize: 12, cursor: "pointer", WebkitTapHighlightColor: "transparent" };
   const navBtn = { width: 30, height: 30, borderRadius: R.pill, border: `1px solid ${C.line}`,
     background: "rgba(255,255,255,0.03)", color: C.muted, cursor: "pointer", display: "grid",
     placeItems: "center", WebkitTapHighlightColor: "transparent", padding: 0, flexShrink: 0 };
@@ -7049,17 +7084,21 @@ function TrainTab({ state, setState, setSel, sel: selLift, models, addExercise, 
             style={navBtn}><ChevronDown size={14} style={{ transform: "rotate(-90deg)" }} /></button>
         </div>
         <WeekStrip day={day} onSel={pickDay} days={days} loggedDays={loggedDays} state={state} />
-        <div style={{ display: "flex", alignItems: "center", gap: 14, marginTop: 8 }}>
-          {day !== todayStr() && (
-            <button onClick={jumpToday} style={{ background: "none", border: "none", color: C.red,
-              fontWeight: 800, fontSize: 11.5, cursor: "pointer", padding: 0 }}>Today</button>
-          )}
+        {/* These were two whispers at the edge of the screen — a faint word and a
+            caret — and behind them sat building a block, the programme library,
+            the week, and reset. A door that size should look like a door. */}
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 9 }}>
           <button onClick={() => setBlockOpen(true)} aria-label="Block options"
-            style={{ background: "none", border: "none",
-            color: C.muted, fontWeight: 700, fontSize: 11.5, cursor: "pointer", padding: 0,
-            marginLeft: "auto" }}>
-            {program && program.name ? program.name : "Block"} ⌄
+            style={{ ...pillBtn, minWidth: 0, flex: "1 1 auto", justifyContent: "flex-start" }}>
+            <Calendar size={14} style={{ color: C.gold, flexShrink: 0 }} />
+            <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis",
+              whiteSpace: "nowrap" }}>{program && program.name ? program.name : "Set up a block"}</span>
+            <ChevronDown size={13} style={{ color: C.faint, flexShrink: 0, marginLeft: "auto" }} />
           </button>
+          {day !== todayStr() && (
+            <button onClick={jumpToday} style={{ ...pillBtn, flexShrink: 0, color: C.gold,
+              borderColor: C.goldLine }}>Today</button>
+          )}
         </div>
       </div>
 
@@ -7108,9 +7147,12 @@ function TrainTab({ state, setState, setSel, sel: selLift, models, addExercise, 
                 ))}
               </span>
             )}
+            {/* A bare ellipsis said nothing about moving, copying or clearing the
+                day, which is everything behind it. */}
             <button onClick={() => setDayOpen(true)} aria-label="Day options"
-              style={{ background: "none", border: "none", color: C.faint, fontWeight: 800,
-                fontSize: 15, cursor: "pointer", padding: "0 2px", lineHeight: 1 }}>⋯</button>
+              style={{ ...pillBtn, padding: "7px 11px", fontSize: 11.5 }}>
+              Day <ChevronDown size={12} style={{ color: C.faint }} />
+            </button>
           </span>
         }>
           {selDate.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" })}
@@ -7263,7 +7305,7 @@ function TrainTab({ state, setState, setSel, sel: selLift, models, addExercise, 
             boxShadow: "0 18px 40px -14px rgba(0,0,0,0.9)" }}>
             <span style={{ fontSize: 12.5, fontWeight: 600, minWidth: 0, flex: 1,
               overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{undo.said}</span>
-            <button onClick={doUndo} style={{ background: "none", border: "none", color: C.red, fontWeight: 800,
+            <button onClick={doUndo} style={{ background: "none", border: "none", color: C.gold, fontWeight: 800,
               fontSize: 12.5, cursor: "pointer", padding: 0, flexShrink: 0 }}>Undo</button>
           </div>
         </div>
@@ -7619,11 +7661,11 @@ function WeekStrip({ day, onSel, days, loggedDays, state }) {
             aria-label={d.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }) + ", " + m.said}
             style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", alignItems: "center",
               gap: 3, padding: "6px 0 5px", borderRadius: 11, cursor: "pointer",
-              border: isToday && !isSel ? `1px solid ${C.red}`
+              border: isToday && !isSel ? `1px solid ${C.gold}`
                 : isSel ? "1px solid transparent"
                 : m.kind === "missed" ? "1px dashed rgba(255,255,255,0.17)"
                 : "1px solid rgba(255,255,255,0.05)",
-              background: isSel ? G.red : (m.did ? "rgba(255,255,255,0.07)" : "transparent"),
+              background: isSel ? G.gold : (m.did ? "rgba(255,255,255,0.07)" : "transparent"),
               color: isSel ? "#fff" : m.kind === "rest" ? C.faint : m.kind === "missed" ? C.muted : C.text,
               WebkitTapHighlightColor: "transparent", transition: "background .12s ease" }}>
             <span style={{ fontFamily: MONO, fontSize: 8.5, fontWeight: 700, letterSpacing: "0.06em",
@@ -7674,7 +7716,7 @@ function BlockSheet({ open, onClose, program, setProgram, stats, libraryCount,
             </Btn>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 14, margin: "16px 0 4px" }}>
-            <Ring value={stats.done} max={Math.max(1, stats.planned)} size={58} stroke={6} color={C.red}>
+            <Ring value={stats.done} max={Math.max(1, stats.planned)} size={58} stroke={6} color={C.gold}>
               <span style={{ fontFamily: MONO, fontSize: 13, fontWeight: 700, letterSpacing: "-0.02em" }}>
                 {stats.planned ? Math.round((stats.done / stats.planned) * 100) : 0}
               </span>
@@ -7704,7 +7746,7 @@ function BlockSheet({ open, onClose, program, setProgram, stats, libraryCount,
       )}
       <Btn kind="primary" style={{ width: "100%", minHeight: 46 }} onClick={onCoach}>Build me a block</Btn>
       {link(weekOn(program) ? "Change what the week owes you" : "Train by the week…", onWeek,
-        weekOn(program) ? C.red : undefined)}
+        weekOn(program) ? C.gold : undefined)}
       {link(`Choose from ${PROGRAMS.length} programmes`, onProgrammes)}
       {link(`Saved blocks${libraryCount ? ` · ${libraryCount}` : ""}`, onLibrary)}
       {hasWeek && link(`Copy ${weekLabel} into next week`, onClone)}
@@ -7747,7 +7789,7 @@ function WeekBoard({ state, board, onAdd, onEdit }) {
     );
   };
   return (
-    <Card accent={board.owed ? C.red : C.good}>
+    <Card accent={board.owed ? C.gold : C.good}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
         <span style={{ ...label, fontSize: 9.5 }}>This week</span>
         <button onClick={onEdit} style={{ background: "none", border: "none", color: C.faint,
@@ -7758,7 +7800,7 @@ function WeekBoard({ state, board, onAdd, onEdit }) {
           background: "rgba(255,255,255,0.08)", overflow: "hidden" }}>
           <span style={{ display: "block", height: "100%", borderRadius: 2,
             width: `${Math.max(pct > 0 ? 4 : 0, Math.round(pct * 100))}%`,
-            background: board.owed ? G.red : C.good, transition: "width .35s ease" }} />
+            background: board.owed ? G.gold : C.good, transition: "width .35s ease" }} />
         </span>
         <span style={{ fontFamily: MONO, fontSize: 10.5, fontWeight: 800, flexShrink: 0,
           color: board.owed ? C.muted : C.good }}>
@@ -7855,8 +7897,8 @@ function WeekSheet({ open, onClose, state, program, dateStr, setPool, onSpread, 
             style={{ width: 34, height: 32, borderRadius: 9, flexShrink: 0, cursor: "pointer", padding: 0,
               display: "grid", placeItems: "center", WebkitTapHighlightColor: "transparent",
               border: `1px solid ${e.must === false ? C.line : "transparent"}`,
-              background: e.must === false ? "rgba(255,255,255,0.03)" : tint(C.red, 0.22) }}>
-            {e.must === false ? <Zap size={13} style={{ color: C.faint }} /> : <Check size={14} style={{ color: C.red }} />}
+              background: e.must === false ? "rgba(255,255,255,0.03)" : tint(C.gold, 0.22) }}>
+            {e.must === false ? <Zap size={13} style={{ color: C.faint }} /> : <Check size={14} style={{ color: C.gold }} />}
           </button>
           <button onClick={() => change((l) => l.filter((x) => x.id !== e.id))} aria-label={"Remove " + e.ex}
             style={{ background: "none", border: "none", color: C.faint, cursor: "pointer", padding: 4, flexShrink: 0 }}>
@@ -7901,7 +7943,7 @@ function WeekSheet({ open, onClose, state, program, dateStr, setPool, onSpread, 
                   {/* Back-offs make the first set the heavy one, so the sets across go with them. */}
                   <button onClick={() => patch(e.id, e.bo ? { bo: null } : { sets: 1, bo: { sets: 2, reps: 5,
                     mode: e.mode, val: e.mode === "pct" ? 70 : e.mode === "rir" ? 3 : 7 } })}
-                    style={{ background: "none", border: "none", color: C.red, fontWeight: 800,
+                    style={{ background: "none", border: "none", color: C.gold, fontWeight: 800,
                       fontSize: 11, cursor: "pointer", padding: "4px 0", letterSpacing: "0.04em" }}>
                     {e.bo ? "Remove back-offs" : "+ Back-offs"}
                   </button>
@@ -7940,7 +7982,7 @@ function WeekSheet({ open, onClose, state, program, dateStr, setPool, onSpread, 
                       </button>
                       {e.bo.lift && e.bo.lift !== e.ex && (
                         <button onClick={() => patch(e.id, { bo: { ...e.bo, lift: null } })} style={{ background: "none",
-                          border: "none", color: C.red, fontWeight: 800, fontSize: 11, cursor: "pointer", padding: "4px 0" }}>
+                          border: "none", color: C.gold, fontWeight: 800, fontSize: 11, cursor: "pointer", padding: "4px 0" }}>
                           Same as above
                         </button>
                       )}
@@ -8695,6 +8737,11 @@ function DayTrainer({ state, setState, sel, setSel, models, addExercise, updateE
   const setActInt = (v) => setBoDraft({ ...(boDraft || {}), int: clampShown(v, inputMode) });
   const backToTarget = () => setBoDraft(null);
 
+  /* One chip shape for every small control on the set card. */
+  const CHIP = { display: "inline-flex", alignItems: "center", gap: 5, height: 32, padding: "0 13px",
+              borderRadius: R.pill, border: `1px solid ${C.line2}`, background: "rgba(255,255,255,0.03)",
+              fontFamily: SANS, fontSize: 12, fontWeight: 700, cursor: "pointer",
+              WebkitTapHighlightColor: "transparent" };
   const logCurrent = () => {
     if (!stepTarget) return;
     // An empty box on a bodyweight movement means "just me" — which is a whole
@@ -8833,7 +8880,7 @@ function DayTrainer({ state, setState, sel, setSel, models, addExercise, updateE
                   color: C.text, cursor: "pointer", padding: "8px 13px", fontFamily: SANS,
                   fontSize: 13.5, fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 7,
                   WebkitTapHighlightColor: "transparent" }}>
-                  {amrapSet ? <span style={{ color: C.red }}>TO FAILURE</span> : null}
+                  {amrapSet ? <span style={{ color: C.gold }}>TO FAILURE</span> : null}
                   {amrapSet ? <span style={{ color: C.muted, fontWeight: 600 }}>from</span> : null}
                   {curReps} rep{curReps > 1 ? "s" : ""} @ {percentMode ? `${fmt(curIntVal)}%` : effortShown(curIntVal, inputMode)}
                   {setsAsked > 1 ? <span style={{ color: C.muted, fontWeight: 600 }}>· {setsAsked} sets</span> : null}
@@ -9201,7 +9248,7 @@ function DayTrainer({ state, setState, sel, setSel, models, addExercise, updateE
                         /* No "×" on a set not yet done: the glyph promises a weight,
                            and the weight for set 4 depends on fatigue sets 1-3 have
                            not generated yet. Reps and effort only. */
-                        : <>{r.amrap ? <span style={{ color: now ? C.red : C.faint }}>to failure</span> : `${r.tReps} reps`}
+                        : <>{r.amrap ? <span style={{ color: now ? C.gold : C.faint }}>to failure</span> : `${r.tReps} reps`}
                           {" "}<span style={{ color: C.muted, fontWeight: 600 }}>@ {effAsk(r)}</span></>}
                     </span>
                     {r.lift !== sel && (
@@ -9223,22 +9270,28 @@ function DayTrainer({ state, setState, sel, setSel, models, addExercise, updateE
             </div>
           )}
   
-          {/* everything else about this set, one tap away */}
-          <div style={{ display: "flex", gap: 16, justifyContent: "center", marginTop: 12, flexWrap: "wrap" }}>
+          {/* Everything else about this set. These were grey words in a row, which
+              is what a caption looks like — so the plate maths and the warm-up
+              read as things the app was telling you rather than things you could
+              open. They are chips now. */}
+          <div style={{ display: "flex", gap: 8, justifyContent: "center", marginTop: 14, flexWrap: "wrap" }}>
             {suggested != null && (
-              <button onClick={() => setShowPlates((v) => !v)} style={{ background: "none", border: "none",
-                color: C.muted, fontSize: 12, fontWeight: 700, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 4 }}>
-                Plates <ChevronDown size={13} style={{ transform: showPlates ? "rotate(180deg)" : "none", transition: ".2s" }} />
+              <button onClick={() => setShowPlates((v) => !v)} aria-expanded={showPlates}
+                style={{ ...CHIP, color: showPlates ? C.gold : C.text,
+                  borderColor: showPlates ? C.goldLine : C.line2 }}>
+                Plates <ChevronDown size={12} style={{ color: C.faint, transform: showPlates ? "rotate(180deg)" : "none", transition: ".2s" }} />
               </button>
             )}
             {onFirst && warmup.length > 1 && (
-              <button onClick={() => setShowWarm((v) => !v)} style={{ background: "none", border: "none",
-                color: C.muted, fontSize: 12, fontWeight: 700, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 4 }}>
-                Warm-up <ChevronDown size={13} style={{ transform: showWarm ? "rotate(180deg)" : "none", transition: ".2s" }} />
+              <button onClick={() => setShowWarm((v) => !v)} aria-expanded={showWarm}
+                style={{ ...CHIP, color: showWarm ? C.gold : C.text,
+                  borderColor: showWarm ? C.goldLine : C.line2 }}>
+                Warm-up <ChevronDown size={12} style={{ color: C.faint, transform: showWarm ? "rotate(180deg)" : "none", transition: ".2s" }} />
               </button>
             )}
-            <button onClick={() => setNoteOpen((v) => !v)} style={{ background: "none", border: "none",
-              color: note.trim() ? selHue : C.muted, fontSize: 12, fontWeight: 700, cursor: "pointer" }}>
+            <button onClick={() => setNoteOpen((v) => !v)}
+              style={{ ...CHIP, color: note.trim() ? selHue : C.text,
+                borderColor: note.trim() ? tint(selHue, 0.45) : C.line2 }}>
               {note.trim() ? "Note ✓" : "Note"}
             </button>
             {/* The set you just did, one tap from its camera. Burying this in a
@@ -9299,11 +9352,13 @@ function DayTrainer({ state, setState, sel, setSel, models, addExercise, updateE
           {/* Linking a variation to its main lift used to hang under the card as a
               loose line. In a list of movements a loose line belongs to nothing,
               so it sits with the movement it is about. */}
-          <button onClick={() => setLinking(true)} style={{ background: "none", border: "none",
-            color: C.faint, fontSize: 11, fontWeight: 700, cursor: "pointer", padding: "10px 0 0",
-            width: "100%", WebkitTapHighlightColor: "transparent" }}>
-            {childNames.length ? `Includes ${childNames.map(shortLift).join(", ")}` : "Link as a variation"}
-          </button>
+          <div style={{ display: "flex", justifyContent: "center", paddingTop: 12 }}>
+            <button onClick={() => setLinking(true)} style={{ ...CHIP, color: C.muted, maxWidth: "100%" }}>
+              <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {childNames.length ? `Includes ${childNames.map(shortLift).join(", ")}` : "Link as a variation"}
+              </span>
+            </button>
+          </div>
         </Card>
   
         </>);
@@ -9369,7 +9424,7 @@ function DayTrainer({ state, setState, sel, setSel, models, addExercise, updateE
               background: "rgba(255,255,255,0.08)", overflow: "hidden" }}>
               <span style={{ display: "block", height: "100%", borderRadius: 2,
                 width: `${Math.max(dayProgress.done ? 4 : 0, Math.round(dayProgress.pct * 100))}%`,
-                background: dayProgress.left === 0 ? C.good : G.red, transition: "width .35s ease" }} />
+                background: dayProgress.left === 0 ? C.good : G.gold, transition: "width .35s ease" }} />
             </span>
             <span style={{ fontFamily: MONO, fontSize: 10, fontWeight: 800, flexShrink: 0,
               letterSpacing: "0.03em", color: dayProgress.left === 0 ? C.good : C.muted }}>
@@ -9816,10 +9871,10 @@ function HistoryTab({ state, sel, setSel, models, deleteSet, updateSet, deleteEx
           {(accMode
             ? [[`Working × ${accReps}`, accWork != null ? roundTo(accWork, 1) : null, hueFor(cur, state), true],
                ["Best set", top ? `${fmt(roundTo(top.weight, 1))}×${top.reps}` : null, C.text, false],
-               [winT, accDelta != null ? roundTo(accDelta, 1) : null, accDelta > 0 ? C.good : accDelta < 0 ? C.red : C.muted, false]]
+               [winT, accDelta != null ? roundTo(accDelta, 1) : null, accDelta > 0 ? C.good : accDelta < 0 ? C.gold : C.muted, false]]
             : [["Current 1RM", model.e1rm, hueFor(cur, state), true],
                ["Best", best, C.text, false],
-               [winT, delta, delta > 0 ? C.good : delta < 0 ? C.red : C.muted, false]]
+               [winT, delta, delta > 0 ? C.good : delta < 0 ? C.gold : C.muted, false]]
           ).map(([l, v, col, lead], i) => (
             <div key={l} style={{ flex: 1, minWidth: 0, paddingLeft: i ? 12 : 0, marginLeft: i ? 12 : 0,
               borderLeft: i ? `1px solid ${C.line}` : "none" }}>
@@ -9902,7 +9957,7 @@ function HistoryTab({ state, sel, setSel, models, deleteSet, updateSet, deleteEx
                   ? <span style={{ color: C.faint }}> · warm-up, not counted</span>
                   : null}
                 {s.fromRec && s.tRpe != null && (
-                  <span style={{ color: Math.abs(s.rpe - s.tRpe) < 0.25 ? C.good : C.red }}>
+                  <span style={{ color: Math.abs(s.rpe - s.tRpe) < 0.25 ? C.good : C.gold }}>
                     {"  ·  target " + effortLabel(s.tRpe, inputMode) + (Math.abs(s.rpe - s.tRpe) < 0.25 ? " ✓" : ` → felt ${effortLabel(s.rpe, inputMode)}`)}
                   </span>
                 )}
@@ -9924,7 +9979,7 @@ function HistoryTab({ state, sel, setSel, models, deleteSet, updateSet, deleteEx
       </Card>
 
       {armName === cur ? (
-        <Card accent={C.red}>
+        <Card accent={C.gold}>
           <div style={{ fontWeight: 800, fontSize: 14.5, marginBottom: 6 }}>Delete {cur}?</div>
           <div style={{ fontSize: 12.5, color: C.muted, lineHeight: 1.55, marginBottom: 12 }}>
             This removes {cur} and all {(state.exercises[cur] ? state.exercises[cur].sets.length : 0)} of its logged
@@ -10039,7 +10094,7 @@ function ScoreCard({ analysis, unit, state, setState }) {
           </div>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 10, gap: 10 }}>
             <button onClick={() => { setInp(fmt(fromKg(bwKg, unit))); setEditing(true); }}
-              style={{ background: "none", border: "none", color: C.red, fontWeight: 700, fontSize: 12.5,
+              style={{ background: "none", border: "none", color: C.gold, fontWeight: 700, fontSize: 12.5,
                 cursor: "pointer", padding: 0 }}>Edit bodyweight</button>
             <Segmented value={sex} onChange={setSex} options={[{ value: "male", label: "M" }, { value: "female", label: "F" }]} />
           </div>
@@ -10066,11 +10121,11 @@ function MeetCard({ analysis, unit, state, setState }) {
   const meet = state.meet || { date: null, name: "", attempts: {} };
   const days = meet.date ? daysUntil(meet.date) : null;
   return (
-    <Card accent={C.red}>
+    <Card accent={C.gold}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
         <div style={label}>Meet prep</div>
         {meet.date && days != null && days >= 0 && (
-          <span style={{ fontFamily: MONO, fontWeight: 700, fontSize: 13, color: days <= 14 ? C.red : C.text }}>
+          <span style={{ fontFamily: MONO, fontWeight: 700, fontSize: 13, color: days <= 14 ? C.gold : C.text }}>
             {days === 0 ? "Meet day" : days + " day" + (days === 1 ? "" : "s") + " out"}
           </span>
         )}
@@ -10156,7 +10211,7 @@ function MeetSheet({ open, onClose, analysis, unit, state, setState }) {
               <Card key={lf.name} style={{ marginBottom: 10 }}>
                 <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between" }}>
                   <b style={{ fontSize: 15 }}>{lf.name}</b>
-                  <span style={{ fontSize: 11.5, color: C.muted }}>e1RM {fmt(lf.e1rm)} {unit} · <button onClick={() => autoLift(lf.name)} style={{ background: "none", border: "none", color: C.red, fontWeight: 700, fontSize: 11.5, cursor: "pointer", padding: 0 }}>Auto</button></span>
+                  <span style={{ fontSize: 11.5, color: C.muted }}>e1RM {fmt(lf.e1rm)} {unit} · <button onClick={() => autoLift(lf.name)} style={{ background: "none", border: "none", color: C.gold, fontWeight: 700, fontSize: 11.5, cursor: "pointer", padding: 0 }}>Auto</button></span>
                 </div>
                 {["opener", "second", "third"].map((k) => (
                   <div key={k} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 10 }}>
@@ -10261,7 +10316,7 @@ function SessionCard({ session, unit, inputMode }) {
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "13px 16px 11px",
         borderBottom: `1px solid ${C.line}`, background: "linear-gradient(180deg, rgba(226,59,46,0.08), transparent)" }}>
         <div>
-          <div style={{ ...label, fontSize: 9.5, color: C.red }}>Today's session</div>
+          <div style={{ ...label, fontSize: 9.5, color: C.gold }}>Today's session</div>
           <div style={{ fontFamily: DISPLAY, fontWeight: 800, fontSize: 17, marginTop: 2 }}>{dateStr}</div>
         </div>
         <button onClick={shareSession} aria-label="Share session" style={{ background: "none", border: "none",
@@ -10313,7 +10368,7 @@ function ProfileCard({ state, unit }) {
       rec: learnRecoveryScale(ex.sets),
     }));
   if (!rows.length) return null;
-  const read = (v, lo, mid, hi) => (v < 0.78 ? { txt: lo, c: C.good } : v > 1.22 ? { txt: hi, c: C.red } : { txt: mid, c: C.amber });
+  const read = (v, lo, mid, hi) => (v < 0.78 ? { txt: lo, c: C.good } : v > 1.22 ? { txt: hi, c: C.gold } : { txt: mid, c: C.amber });
   const dims = (r) => [
     ["After a top set", read(r.top, "Holds strength", "Normal drop-off", "Falls off fast")],
     ["Between back-offs", read(r.chain, "Holds weight", "Steady descent", "Drops quickly")],
@@ -10469,7 +10524,7 @@ function MultiTrend({ series, height = 184, days = 90 }) {
                 boxShadow: `0 0 8px ${tint(s2.color, 0.8)}` }} />
               <span style={{ fontSize: 11.5, color: C.muted, fontWeight: 600 }}>{s2.name}</span>
               <span style={{ fontFamily: MONO, fontSize: 11.5, fontWeight: 700,
-                color: d > 0.2 ? C.good : d < -0.2 ? C.red : C.faint }}>
+                color: d > 0.2 ? C.good : d < -0.2 ? C.gold : C.faint }}>
                 {d > 0 ? "+" : ""}{d.toFixed(1)}%
               </span>
             </span>
@@ -10482,7 +10537,7 @@ function MultiTrend({ series, height = 184, days = 90 }) {
 
 function Analysis({ analysis, unit, state, setState, models, view }) {
   const { total, totalDelta, parts, insights } = analysis;
-  const sevColor = { alert: C.red, watch: C.gold, win: C.good, note: "#7FA8C9" };
+  const sevColor = { alert: C.gold, watch: C.gold, win: C.good, note: "#7FA8C9" };
   const [share, setShare] = useState(null);
   const [showEngine, setShowEngine] = useState(false);
   const dismissed = state.dismissedInsights || {};
@@ -10546,7 +10601,7 @@ function Analysis({ analysis, unit, state, setState, models, view }) {
       <SessionCard session={analysis.session} unit={unit} inputMode={state.settings.inputMode} />
 
       {shownInsights.length > 0 && (
-        <SectionHead accent={C.red} right={Object.keys(dismissed).length > 0 ? (
+        <SectionHead accent={C.gold} right={Object.keys(dismissed).length > 0 ? (
           <button onClick={() => setState((s) => ({ ...s, dismissedInsights: {} }))}
             style={{ background: "none", border: "none", color: C.faint, fontSize: 11.5, fontWeight: 700, cursor: "pointer", padding: 0 }}>
             Restore dismissed
@@ -10582,7 +10637,7 @@ function Analysis({ analysis, unit, state, setState, models, view }) {
           </div>
           {ratios.map((r) => {
             const off = r.pct - r.expected;
-            const tone = off < -6 ? C.red : off < -2 ? C.gold : C.good;
+            const tone = off < -6 ? C.gold : off < -2 ? C.gold : C.good;
             return (
               <div key={r.name} style={{ marginBottom: 13 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
@@ -10630,7 +10685,7 @@ function Analysis({ analysis, unit, state, setState, models, view }) {
               </span>
               <span style={{ textAlign: "right", flexShrink: 0 }}>
                 <span style={{ display: "block", fontFamily: MONO, fontSize: 13, fontWeight: 700,
-                  color: a.pct > 1 ? C.good : a.pct < -1 ? C.red : C.muted }}>
+                  color: a.pct > 1 ? C.good : a.pct < -1 ? C.gold : C.muted }}>
                   {a.pct > 0 ? "+" : ""}{a.pct.toFixed(1)}%
                 </span>
                 <span style={{ display: "block", fontSize: 9.5, color: C.faint, fontFamily: MONO, marginTop: 2 }}>
@@ -10658,7 +10713,7 @@ function Analysis({ analysis, unit, state, setState, models, view }) {
           ["Daily conditions", "Sleep, illness, stress and the belt you left at home are invisible to a training log, so you declare them instead. A check-in shades today's prescriptions by a few percent — kit is applied per lift, since a belt is worth real weight on a squat and almost nothing on a bench — and every set you log is stamped with the handicap that was in force. The estimator divides that straight back out, so hitting a trimmed target on effort leaves your max exactly where it was. The rule that keeps this honest: a check-in can hold your estimate up, it can never push it up. A genuine PR on a rough day scores exactly what it would have scored anyway."],
         ].map(([t, d]) => (
           <div key={t} style={{ marginBottom: 16 }}>
-            <div style={{ ...label, fontSize: 10, marginBottom: 5, color: C.red }}>{t}</div>
+            <div style={{ ...label, fontSize: 10, marginBottom: 5, color: C.gold }}>{t}</div>
             <div style={{ fontSize: 12.5, color: C.muted, lineHeight: 1.6 }}>{d}</div>
           </div>
         ))}
@@ -11098,7 +11153,7 @@ function ClipSheet({ open, onClose, setId, ex, set, sets, unit, inputMode, clip,
         </div>
       )}
 
-      {err && <div style={{ fontSize: 12.5, color: C.red, marginBottom: 11, lineHeight: 1.5 }}>{err}</div>}
+      {err && <div style={{ fontSize: 12.5, color: C.gold, marginBottom: 11, lineHeight: 1.5 }}>{err}</div>}
 
       {/* already filmed */}
       {clip && mode === "idle" && (
@@ -11141,7 +11196,7 @@ function ClipSheet({ open, onClose, setId, ex, set, sets, unit, inputMode, clip,
               </a>
             )}
             <Btn kind="ghost" onClick={() => setArmDel(true)}
-              style={{ flex: 1, fontSize: 12.5, minHeight: 38, color: C.red }}><Trash2 size={14} /> Delete</Btn>
+              style={{ flex: 1, fontSize: 12.5, minHeight: 38, color: C.danger }}><Trash2 size={14} /> Delete</Btn>
           </div>
           {armDel && (
             <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
@@ -11176,7 +11231,7 @@ function ClipSheet({ open, onClose, setId, ex, set, sets, unit, inputMode, clip,
           <video ref={camRef} muted playsInline style={{ ...frame, transform: facing === "user" ? "scaleX(-1)" : "none" }} />
           <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 13 }}>
             <span style={{ fontFamily: MONO, fontSize: 15, fontWeight: 700, minWidth: 48,
-              color: mode === "rec" ? C.red : C.faint, fontVariantNumeric: "tabular-nums" }}>
+              color: mode === "rec" ? C.gold : C.faint, fontVariantNumeric: "tabular-nums" }}>
               {fmtSecs(recSecs)}
             </span>
             <div style={{ flex: 1 }}>
@@ -11219,7 +11274,7 @@ function ClipSheet({ open, onClose, setId, ex, set, sets, unit, inputMode, clip,
         <div style={{ padding: "6px 0 2px" }}>
           <div style={{ fontWeight: 700, fontSize: 13.5, marginBottom: 9 }}>{stage}…</div>
           <div style={{ height: 5, borderRadius: 3, background: C.line, overflow: "hidden" }}>
-            <div style={{ height: "100%", borderRadius: 3, background: C.red,
+            <div style={{ height: "100%", borderRadius: 3, background: C.gold,
               width: `${Math.max(3, Math.round(prog * 100))}%`, transition: "width .25s linear" }} />
           </div>
           <div style={{ fontSize: 11.5, color: C.faint, marginTop: 9, lineHeight: 1.5 }}>
@@ -11458,7 +11513,7 @@ function SettingsSheet({ open, onClose, settings, setSetting, state, setState, o
             <DeviceRow on title={`${n} set video${n === 1 ? "" : "s"} · ${fmtBytes(clipBytes(clips))}`}
               note="Kept on this device and nowhere else. The oldest go automatically when the space runs short; a backup file carries your log but not the footage."
               action={<Btn kind="ghost" onClick={() => setArmClips(true)}
-                style={{ minHeight: 38, padding: "8px 12px", fontSize: 12.5, color: C.red }}>Delete all</Btn>} />
+                style={{ minHeight: 38, padding: "8px 12px", fontSize: 12.5, color: C.danger }}>Delete all</Btn>} />
           );
         })()}
         {armClips && (
@@ -11486,13 +11541,13 @@ function SettingsSheet({ open, onClose, settings, setSetting, state, setState, o
             </div>
             <div style={{ height: 5, borderRadius: 3, background: C.line, overflow: "hidden" }}>
               <div style={{ height: "100%", width: `${Math.max(1, Math.min(100, (store.usage / store.quota) * 100))}%`,
-                background: C.red, borderRadius: 3 }} />
+                background: C.gold, borderRadius: 3 }} />
             </div>
           </div>
         )}
 
         <Btn kind="ghost" onClick={testStorage} style={{ width: "100%", marginTop: 12, fontSize: 12.5, minHeight: 38 }}>Test saving on this device</Btn>
-        {saveStatus && <div style={{ fontSize: 12.5, marginTop: 8, fontWeight: 600, color: saveStatus.ok ? C.good : C.red }}>{saveStatus.msg}</div>}
+        {saveStatus && <div style={{ fontSize: 12.5, marginTop: 8, fontWeight: 600, color: saveStatus.ok ? C.good : C.gold }}>{saveStatus.msg}</div>}
       </div>
 
       <div style={{ borderTop: `1px solid ${C.line}`, paddingTop: 16, marginTop: 16 }}>
@@ -11540,7 +11595,7 @@ function SettingsSheet({ open, onClose, settings, setSetting, state, setState, o
         <textarea value={importText} onChange={(e) => setImportText(e.target.value)} placeholder="Paste backup data here to restore" rows={2}
           style={{ width: "100%", marginTop: 8, background: C.bg, border: `1px solid ${C.line}`, borderRadius: 8,
             color: C.text, fontSize: 11, fontFamily: MONO, padding: 8, resize: "vertical", outline: "none" }} />
-        {err && <div style={{ color: C.red, fontSize: 12, marginTop: 6 }}>{err}</div>}
+        {err && <div style={{ color: C.gold, fontSize: 12, marginTop: 6 }}>{err}</div>}
       </div>
 
       <div style={{ borderTop: `1px solid ${C.line}`, paddingTop: 16, marginTop: 16 }}>

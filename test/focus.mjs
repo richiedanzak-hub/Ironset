@@ -106,7 +106,7 @@ const BASE = {unit:'lb',round:5,bar:45,inputMode:'rpe',sex:'male',trainingMode:'
 {
   const { b, p, errs } = await open(seedWith(BASE));
   await go(p, 'Dashboard');
-  await tap(p, 'Customize this screen');
+  await tap(p, 'Customize');
   const c = await body(p);
   say(/What you.{0,3}re working on/i.test(c), 'Customize asks it once');
   say(!/Lifts on the dashboard/i.test(c) && !/Lifts in your total/i.test(c),
