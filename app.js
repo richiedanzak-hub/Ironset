@@ -196,7 +196,7 @@ function loadState() {
           ...(p.settings || {})
         }
       };
-      if (st.program) st.program = migrateProgram(st.program);
+      if (st.program) st.program = alignWeeks(migrateProgram(st.program));
       /* "Which lifts get a card" and "which lifts make my total" were two settings
          asking one question — what are you actually working on — and answering it
          twice meant they could disagree. Whichever was set carries over. */
@@ -1615,6 +1615,650 @@ async function pruneClips(clips, keepId) {
     gone.push(id);
   }
   return gone;
+}
+
+/* ------------------------------ bar speed --------------------------------
+   Reads the reps off a set's own footage: where each one starts, how long the
+   bar took to go up, and which third of the way was slow. Nobody marks a top or
+   a bottom. It runs on the phone, on the clip already stored there.
+
+   A bar gives itself away. Plates, sleeves and hands all rise and fall as one,
+   while everything else in a garage stays put — so: follow a few hundred small
+   patches through the clip, keep the group that moves together furthest up and
+   down, and read the reps off its height.
+
+   Self-contained on purpose: it is handed to a worker as text, so it can use
+   nothing from the rest of the file. */
+function readBar(frames, times, W, H, opts) {
+  const n = frames.length,
+    floor = !!opts.floor,
+    want = opts.reps || 0;
+  const S = 24,
+    HALF = S / 2;
+  if (n < 12) return {
+    reps: [],
+    why: "short"
+  };
+  const med = a => {
+    const b = Array.from(a).sort((x, y) => x - y),
+      m = b.length >> 1;
+    return b.length ? b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2 : 0;
+  };
+  const pct = (a, q) => {
+    const b = Array.from(a).sort((x, y) => x - y);
+    return b[Math.min(b.length - 1, Math.max(0, Math.round(q * (b.length - 1))))];
+  };
+  // One patch as a list of brightnesses with the average taken out, every other pixel.
+  const N = HALF * HALF;
+  const cut = (f, x, y, out) => {
+    let k = 0,
+      sum = 0;
+    for (let j = 0; j < S; j += 2) {
+      let p = (y + j) * W + x;
+      for (let i = 0; i < S; i += 2, p += 2) {
+        const v = f[p];
+        out[k++] = v;
+        sum += v;
+      }
+    }
+    const m = sum / N;
+    let ss = 0;
+    for (k = 0; k < N; k++) {
+      out[k] -= m;
+      ss += out[k] * out[k];
+    }
+    return Math.sqrt(ss);
+  };
+  const score = (f, x, y, t, tn) => {
+    let k = 0,
+      sum = 0,
+      sq = 0,
+      dot = 0;
+    for (let j = 0; j < S; j += 2) {
+      let p = (y + j) * W + x;
+      for (let i = 0; i < S; i += 2, p += 2) {
+        const v = f[p];
+        sum += v;
+        sq += v * v;
+        dot += v * t[k++];
+      }
+    }
+    const sd = Math.sqrt(Math.max(0, sq - sum * sum / N));
+    return sd < 1 || tn < 1 ? 0 : dot / (sd * tn);
+  };
+  const find = (f, px, py, t, tn, rx, ry) => {
+    let best = -2,
+      bx = px,
+      by = py;
+    const x0 = Math.max(0, px - rx),
+      x1 = Math.min(W - S, px + rx),
+      y0 = Math.max(0, py - ry),
+      y1 = Math.min(H - S, py + ry);
+    // Coarse, then the neighbours of the winner.
+    for (let y = y0; y <= y1; y += 2) for (let x = x0; x <= x1; x += 2) {
+      const s = score(f, x, y, t, tn);
+      if (s > best) {
+        best = s;
+        bx = x;
+        by = y;
+      }
+    }
+    const cx = bx,
+      cy = by;
+    for (let y = Math.max(y0, cy - 1); y <= Math.min(y1, cy + 1); y++) for (let x = Math.max(x0, cx - 1); x <= Math.min(x1, cx + 1); x++) {
+      if (x === cx && y === cy) continue;
+      const s = score(f, x, y, t, tn);
+      if (s > best) {
+        best = s;
+        bx = x;
+        by = y;
+      }
+    }
+    let sub = 0;
+    if (by > 0 && by < H - S) {
+      const a = score(f, bx, by - 1, t, tn),
+        c = score(f, bx, by + 1, t, tn),
+        d = a - 2 * best + c;
+      if (d < -1e-6) sub = Math.max(-0.5, Math.min(0.5, 0.5 * (a - c) / d));
+    }
+    return {
+      x: bx,
+      y: by,
+      s: best,
+      sub
+    };
+  };
+  const follow = (i0, x, y, step) => {
+    const Y = new Float32Array(n).fill(NaN),
+      X = new Float32Array(n).fill(NaN);
+    let q = 0,
+      c = 0;
+    Y[i0] = y;
+    X[i0] = x;
+    const t = new Float32Array(N),
+      u = new Float32Array(N);
+    for (const dir of [1, -1]) {
+      let tn = cut(frames[i0], x, y, t),
+        px = x,
+        py = y,
+        last = times[i0];
+      for (let i = i0 + dir * step; i >= 0 && i < n; i += dir * step) {
+        const gap = Math.min(0.25, Math.abs(times[i] - last));
+        last = times[i];
+        const r = find(frames[i], px, py, t, tn, 3 + Math.round(gap * W * 0.12), 4 + Math.round(gap * H * 0.42));
+        if (r.s < 0.45) break;
+        px = r.x;
+        py = r.y;
+        Y[i] = r.y + r.sub;
+        X[i] = r.x;
+        q += r.s;
+        c++;
+        if (r.s > 0.7) {
+          cut(frames[i], px, py, u);
+          let ss = 0;
+          for (let k = 0; k < N; k++) {
+            t[k] = t[k] * 0.9 + u[k] * 0.1;
+            ss += t[k] * t[k];
+          }
+          tn = Math.sqrt(ss);
+        }
+      }
+    }
+    return {
+      X,
+      Y,
+      q: c ? q / c : 0,
+      cov: (c + 1) * step / n
+    };
+  };
+
+  /* The phone itself. Someone setting it down reads as the whole room rising, so
+     follow the room: the middle vote of patches spread over the frame. */
+  const step = Math.max(1, Math.round(n / (times[n - 1] - times[0]) / 10));
+  const cam = new Float32Array(n);
+  {
+    const t = new Float32Array(N);
+    let acc = 0,
+      prev = 0;
+    for (let i = step; i < n; i += step) {
+      const dy = [];
+      for (let gy = 0; gy < 6; gy++) for (let gx = 0; gx < 4; gx++) {
+        const x = Math.round((gx + 0.5) * W / 4 - HALF),
+          y = Math.round((gy + 0.5) * H / 6 - HALF);
+        const tn = cut(frames[prev], x, y, t);
+        if (tn < 60) continue;
+        const r = find(frames[i], x, y, t, tn, 6, 10);
+        if (r.s > 0.6) dy.push(r.y + r.sub - y);
+      }
+      const m = dy.length >= 5 ? med(dy) : 0;
+      const was = acc;
+      if (Math.abs(m) > 0.6) acc += m;
+      for (let k = prev + 1; k <= i; k++) cam[k] = was + (acc - was) * (k - prev) / (i - prev);
+      prev = i;
+    }
+    for (let k = prev + 1; k < n; k++) cam[k] = acc;
+  }
+
+  // Where anything moved at all.
+  const act = new Float32Array(W * H),
+    hop = Math.max(1, Math.floor(n / 40));
+  for (let i = hop; i < n; i += hop) {
+    const a = frames[i],
+      b = frames[i - hop];
+    for (let p = 0; p < act.length; p += 1) act[p] += Math.abs(a[p] - b[p]);
+  }
+  const cells = [],
+    tmp = new Float32Array(N);
+  for (let y = Math.round(H * 0.1); y < H * 0.92 - S; y += 14) for (let x = 3; x < W - S - 3; x += 14) {
+    let s = 0;
+    for (let j = 0; j < S; j += 3) for (let i = 0; i < S; i += 3) s += act[(y + j) * W + x + i];
+    cells.push([s, x, y]);
+  }
+  const cutoff = pct(cells.map(c => c[0]), 0.6);
+  const trial = (i0, x, y) => {
+    if (x < 0 || y < 0 || x > W - S || y > H - S || cut(frames[i0], x, y, tmp) < 190) return null;
+    const tr = follow(i0, x, y, step);
+    if (tr.cov < 0.6) return null;
+    const ys = [],
+      xs = [],
+      at = [];
+    for (let i = 0; i < n; i++) if (tr.Y[i] === tr.Y[i]) {
+      ys.push(tr.Y[i] - cam[i]);
+      xs.push(tr.X[i]);
+      at.push(i);
+    }
+    const r = pct(ys, 0.97) - pct(ys, 0.03),
+      hx = pct(xs, 0.97) - pct(xs, 0.03);
+    if (r < 0.05 * H) return null;
+    const grid = [];
+    let k = 0;
+    for (let g = 0; g < n; g += step) {
+      while (k < at.length - 1 && at[k + 1] <= g) k++;
+      const a = at[k],
+        b = at[Math.min(at.length - 1, k + 1)];
+      grid.push(b > a && g > a ? ys[k] + (ys[k + 1] - ys[k]) * Math.min(1, (g - a) / (b - a)) : ys[k]);
+    }
+    const m = grid.reduce((a, b) => a + b, 0) / grid.length;
+    let v = 0;
+    for (let j = 0; j < grid.length; j++) {
+      grid[j] -= m;
+      v += grid[j] * grid[j];
+    }
+    v = Math.sqrt(v) || 1;
+    for (let j = 0; j < grid.length; j++) grid[j] /= v;
+    return {
+      i0,
+      x,
+      y,
+      grid,
+      w: r * tr.cov * tr.q * tr.q / (1 + 3 * hx / r)
+    };
+  };
+  const cand = [];
+  for (const f of [0.2, 0.35, 0.5, 0.65, 0.8]) {
+    const i0 = Math.floor(n * f);
+    for (const [s, x, y] of cells) {
+      if (s < cutoff) continue;
+      const c = trial(i0, x, y);
+      if (c) cand.push(c);
+    }
+  }
+  if (cand.length < 3) return {
+    reps: [],
+    why: "still"
+  };
+  cand.sort((a, b) => b.w - a.w);
+  cand.length = Math.min(cand.length, 48);
+  const like = (a, b) => {
+    let s = 0;
+    for (let i = 0; i < a.length; i++) s += a[i] * b[i];
+    return s;
+  };
+  const groups = cand.map(c => {
+    const spots = {};
+    // One vote a spot: the same patch picked up at three moments is one witness, not three.
+    const mates = cand.filter(d => {
+      const at = d.x + "," + d.y;
+      if (spots[at] || like(c.grid, d.grid) <= 0.95) return false;
+      spots[at] = 1;
+      return true;
+    });
+    return {
+      c,
+      mates,
+      v: c.w * mates.length
+    };
+  }).sort((a, b) => b.v - a.v);
+  const repsOf = Yraw => {
+    const ok = [];
+    for (let i = 0; i < n; i++) if (Yraw[i] === Yraw[i]) ok.push(i);
+    if (ok.length < n * 0.5) return null;
+    const y = new Float32Array(n);
+    let k = 0;
+    for (let i = 0; i < n; i++) {
+      while (k < ok.length - 1 && ok[k + 1] <= i) k++;
+      const a = ok[k],
+        b = ok[Math.min(ok.length - 1, k + 1)];
+      y[i] = (i <= a || b === a ? Yraw[a] : Yraw[a] + (Yraw[b] - Yraw[a]) * (i - a) / (b - a)) - cam[i];
+    }
+    const z = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      let s = 0,
+        c = 0;
+      for (let j = i - 1; j <= i + 1; j++) if (j >= 0 && j < n) {
+        s += y[j];
+        c++;
+      }
+      z[i] = s / c;
+    }
+    const R = pct(z, 0.98) - pct(z, 0.02);
+    if (R < 0.04 * H) return null;
+    // Turning points, ignoring anything under a third of the full travel.
+    const ext = [];
+    let d = 0,
+      lo = 0,
+      hi = 0;
+    const T = 0.35 * R;
+    for (let i = 1; i < n; i++) {
+      if (z[i] > z[hi]) hi = i;
+      if (z[i] < z[lo]) lo = i;
+      if (d >= 0 && z[hi] - z[i] > T) {
+        ext.push([hi, 1]);
+        d = -1;
+        lo = i;
+      } else if (d <= 0 && z[i] - z[lo] > T) {
+        ext.push([lo, 0]);
+        d = 1;
+        hi = i;
+      }
+    }
+    ext.push(d < 0 ? [lo, 0] : [hi, 1]);
+    const out = [];
+    for (let e = 0; e + 1 < ext.length; e++) {
+      if (!ext[e][1] || ext[e + 1][1]) continue;
+      const b = ext[e][0];
+      let top = z[ext[e + 1][0]],
+        end = ext[e + 1][0];
+      const low = z[b];
+      if (!floor) {
+        /* A squat or a bench starts at lockout, so it goes down first — a rise with
+           no descent before it is the un-rack. And it ends when the bar is back at
+           the height it left, not when the lifter walks it into the rack. */
+        if (e === 0) continue;
+        const from = ext[e - 1][0],
+          down = low - z[from];
+        if (down < 0.6 * (low - top)) continue;
+        // Standing height: where the bar rested before the descent, not the highest it ever was.
+        let i = b;
+        while (i > 0 && low - z[i] < 0.9 * down) i--;
+        const rest = [];
+        for (let j = i; j >= 0 && times[i] - times[j] < 0.5; j--) rest.push(z[j]);
+        const stood = Math.max(med(rest), low - down);
+        if (stood > top) top = stood;
+        /* It rarely comes back to exactly the same height, so the rep is over at its own
+           first peak near there — before the bar dips again or simply stands still. */
+        let peak = b;
+        for (let j = b; j <= end; j++) {
+          if (z[j] < z[peak]) peak = j;
+          if (low - z[peak] > 0.85 * (low - top) && (z[j] - z[peak] > 0.1 * (low - top) || times[j] - times[peak] > 0.35)) break;
+        }
+        if (z[peak] > top) top = z[peak];
+      }
+      const amp = low - top;
+      if (amp < 0.5 * R) continue;
+      // The phone moving is not the bar moving.
+      if (Math.abs(cam[end] - cam[b]) > 0.25 * amp) continue;
+      const cross = h => {
+        let i = b;
+        while (i < end && low - z[i] < h * amp) i++;
+        if (i <= b) return times[b];
+        const a = low - z[i - 1],
+          c = low - z[i];
+        return times[i - 1] + (times[i] - times[i - 1]) * (c > a ? Math.min(1, Math.max(0, (h * amp - a) / (c - a))) : 0);
+      };
+      // The last time it was still at the bottom, so a paused bench does not count its pause.
+      let s = b;
+      for (let i = b; i <= end && low - z[i] < 0.35 * amp; i++) if (low - z[i] <= 0.05 * amp) s = i;
+      const a0 = low - z[s],
+        a1 = low - z[Math.min(n - 1, s + 1)];
+      const t0 = times[s] + (times[Math.min(n - 1, s + 1)] - times[s]) * (a1 > a0 ? Math.min(1, Math.max(0, (0.05 * amp - a0) / (a1 - a0))) : 0);
+      const t1 = cross(0.35),
+        t2 = cross(0.65),
+        t3 = cross(0.95);
+      if (t3 - t0 < 0.2 || t3 - t0 > 12) continue;
+      // Stuck to the rack and then snapping back is a lost patch, not a grind.
+      if (Math.max(t1 - t0, t2 - t1, t3 - t2) > 0.85 * (t3 - t0)) return null;
+      out.push({
+        at: t0,
+        up: t3 - t0,
+        thirds: [t1 - t0, t2 - t1, t3 - t2],
+        amp
+      });
+    }
+    // Reps of one set travel the same distance; a stray half-movement does not.
+    const m = med(out.map(r => r.amp));
+    return out.filter(r => r.amp > 0.7 * m && r.amp < 1.4 * m);
+  };
+
+  /* Take the group's own majority rather than any one patch. The logged rep count
+     only breaks a tie between groups: it never adds or removes a rep. */
+  let best = null;
+  const seen = [];
+  for (const g of groups) {
+    if (seen.length >= 4) break;
+    if (seen.some(s => like(s.grid, g.c.grid) > 0.9)) continue;
+    seen.push(g.c);
+    // A thin group asks its neighbours: the next patch along the same plate saw the same thing.
+    if (g.mates.length < 7) for (const m of g.mates.slice(0, 4)) for (const [dx, dy] of [[7, 0], [-7, 0], [0, 7], [0, -7]]) {
+      if (g.mates.length >= 9) break;
+      const c = trial(m.i0, m.x + dx, m.y + dy);
+      if (c && like(g.c.grid, c.grid) > 0.95) g.mates.push(c);
+    }
+    const reads = g.mates.slice(0, 9).map(m => repsOf(follow(m.i0, m.x, m.y, 1).Y)).filter(r => r && r.length);
+    if (!reads.length) continue;
+    const tally = {};
+    reads.forEach(r => {
+      tally[r.length] = (tally[r.length] || 0) + 1;
+    });
+    const cnt = +Object.keys(tally).sort((a, b) => tally[b] - tally[a])[0];
+    const keep = reads.filter(r => r.length === cnt),
+      agree = keep.length / Math.min(9, g.mates.length);
+    const reps = Array.from({
+      length: cnt
+    }, (_, i) => ({
+      at: med(keep.map(r => r[i].at)),
+      up: med(keep.map(r => r[i].up)),
+      thirds: [0, 1, 2].map(k => med(keep.map(r => r[i].thirds[k]))),
+      spread: pct(keep.map(r => r[i].up), 0.8) - pct(keep.map(r => r[i].up), 0.2)
+    }));
+    // Two patches have to tell the same story, or it is a guess.
+    if (keep.length < 2) continue;
+    if (med(reps.map(r => r.spread / r.up)) > 0.25) continue;
+    const v = g.v * agree * (want && cnt === want ? 3 : 1);
+    if (!best || v > best.v) best = {
+      v,
+      reps,
+      agree,
+      votes: keep.length
+    };
+  }
+  if (!best || !best.reps.length) return {
+    reps: [],
+    why: "none"
+  };
+  return {
+    reps: best.reps,
+    agree: best.agree,
+    votes: best.votes,
+    spread: Math.max(...best.reps.map(r => r.spread))
+  };
+}
+
+/* A pull starts on the floor and a press at the shoulders, so their first move is up.
+   Everything else is lowered before it is lifted. */
+const startsLow = name => /deadlift|\brow\b|clean|overhead|shoulder press|military|\bohp\b|hip thrust/i.test(name || "") && !/romanian|\brdl\b|stiff/i.test(name || "");
+const BAR_SIDE = 356,
+  BAR_FPS = 24,
+  BAR_FRAMES = 1200;
+
+/* Every frame of a clip, small and grey. The clip is played rather than stepped
+   through where the browser can say which frame it is showing: a phone decodes
+   forwards many times faster than it seeks. */
+async function clipFrames(blob, onProgress, stopped) {
+  const {
+    v,
+    url
+  } = await loadVideo(blob);
+  // Safari will not paint a video that is not on the page.
+  v.style.cssText = "position:fixed;left:0;bottom:0;width:2px;height:2px;opacity:0.01;pointer-events:none";
+  document.body.appendChild(v);
+  try {
+    const dur = await videoDuration(v),
+      sw = v.videoWidth,
+      sh = v.videoHeight;
+    if (!sw || !sh || !dur) throw new Error("unreadable");
+    const k = Math.min(1, BAR_SIDE / Math.max(sw, sh)),
+      W = Math.max(2, Math.round(sw * k)),
+      H = Math.max(2, Math.round(sh * k));
+    const c = document.createElement("canvas");
+    c.width = W;
+    c.height = H;
+    const ctx = c.getContext("2d", {
+      willReadFrequently: true
+    });
+    const fps = Math.min(BAR_FPS, BAR_FRAMES / dur);
+    const take = (frames, times, t) => {
+      ctx.drawImage(v, 0, 0, W, H);
+      const d = ctx.getImageData(0, 0, W, H).data,
+        g = new Uint8Array(W * H);
+      for (let i = 0, p = 0; i < g.length; i++, p += 4) g[i] = d[p] * 77 + d[p + 1] * 150 + d[p + 2] * 29 >> 8;
+      frames.push(g);
+      times.push(t);
+    };
+    const toStart = () => new Promise(res => {
+      let done = false;
+      const go = () => {
+        if (!done) {
+          done = true;
+          res();
+        }
+      };
+      v.onseeked = go;
+      setTimeout(go, 1500);
+      try {
+        v.currentTime = 0;
+      } catch (e) {
+        go();
+      }
+    });
+    if (typeof v.requestVideoFrameCallback === "function") {
+      // Double speed first; if the phone could not keep up, once more at its own pace.
+      for (const rate of [2, 1]) {
+        const frames = [],
+          times = [];
+        await toStart();
+        v.playbackRate = rate;
+        let beat = Date.now(),
+          live = true;
+        const onFrame = (now, meta) => {
+          if (!live) return;
+          beat = Date.now();
+          const t = meta.mediaTime;
+          if (!times.length || t - times[times.length - 1] > 0.8 / fps) {
+            try {
+              take(frames, times, t);
+            } catch (e) {}
+          }
+          if (onProgress) onProgress(Math.min(1, t / dur));
+          v.requestVideoFrameCallback(onFrame);
+        };
+        v.requestVideoFrameCallback(onFrame);
+        await v.play();
+        await new Promise(res => {
+          const iv = setInterval(() => {
+            if (v.ended || stopped() || Date.now() - beat > 4000) {
+              clearInterval(iv);
+              res();
+            }
+          }, 120);
+        });
+        live = false;
+        try {
+          v.pause();
+        } catch (e) {}
+        if (stopped()) return null;
+        if (times.length / dur >= 12 || rate === 1 && times.length / dur >= 6) return {
+          frames,
+          times,
+          W,
+          H
+        };
+      }
+    }
+    const frames = [],
+      times = [],
+      gap = 1 / Math.min(15, fps);
+    for (let t = 0; t < dur - 0.02; t += gap) {
+      if (stopped()) return null;
+      await new Promise(res => {
+        let done = false;
+        const go = () => {
+          if (!done) {
+            done = true;
+            res();
+          }
+        };
+        v.onseeked = go;
+        setTimeout(go, 700);
+        v.currentTime = t;
+      });
+      take(frames, times, t);
+      if (onProgress) onProgress(t / dur);
+    }
+    return {
+      frames,
+      times,
+      W,
+      H
+    };
+  } finally {
+    try {
+      v.pause();
+    } catch (e) {}
+    v.remove();
+    URL.revokeObjectURL(url);
+  }
+}
+
+// Off the main thread, so the sheet stays alive while a few hundred patches are followed.
+function barWorker(f, opts) {
+  return new Promise((res, rej) => {
+    let w = null,
+      url = null;
+    const done = (fn, x) => {
+      if (w) w.terminate();
+      if (url) URL.revokeObjectURL(url);
+      fn(x);
+    };
+    try {
+      url = URL.createObjectURL(new Blob([readBar.toString(), ";onmessage = (e) => { const d = e.data; postMessage(readBar(d.frames, d.times, d.W, d.H, d.opts)); };"], {
+        type: "text/javascript"
+      }));
+      w = new Worker(url);
+    } catch (e) {
+      if (url) URL.revokeObjectURL(url);
+      return res(readBar(f.frames, f.times, f.W, f.H, opts));
+    }
+    w.onmessage = e => done(res, e.data);
+    w.onerror = () => done(rej, new Error("could not read the clip"));
+    w.postMessage({
+      frames: f.frames,
+      times: f.times,
+      W: f.W,
+      H: f.H,
+      opts
+    }, f.frames.map(g => g.buffer));
+  });
+}
+
+/* What is kept on the set: seconds up for each rep, the thirds of each, how many
+   patches agreed and how far apart they were. It lives with the set rather than the clip, so it outlasts the
+   footage when old clips are cleared, and it goes out with a backup. */
+async function measureBar(blob, name, reps, onProgress, stopped) {
+  const f = await clipFrames(blob, onProgress, stopped);
+  if (!f) return null;
+  const r = await barWorker(f, {
+    floor: startsLow(name),
+    reps
+  });
+  if (!r.reps.length) return {
+    fail: r.why || "none"
+  };
+  const r2 = x => Math.round(x * 100) / 100;
+  return {
+    bar: {
+      v: 1,
+      up: r.reps.map(x => r2(x.up)),
+      th: r.reps.map(x => x.thirds.map(r2)),
+      n: r.votes,
+      sp: r2(r.spread || 0)
+    }
+  };
+}
+const barSlow = b => b && b.up.length > 1 ? b.up[b.up.length - 1] / Math.min(...b.up) - 1 : null;
+// Filmed from a phone on a bench, a tenth of a second is about as fine as this honestly gets.
+const BAR_SURE = 0.1;
+/* The one comparison worth making is against yourself at the same weight. The first rep
+   is the fair one: it is the only rep every set has, and nothing has tired yet. */
+function barCompare(cur, others) {
+  const near = others.filter(x => x.bar && x.ts < cur.ts && Math.abs(x.weight / cur.weight - 1) <= 0.03).sort((a, b) => b.ts - a.ts)[0];
+  if (!near) return null;
+  const d = cur.bar.up[0] - near.bar.up[0];
+  return {
+    near,
+    d,
+    say: Math.abs(d) < BAR_SURE ? "same" : d < 0 ? "faster" : "slower"
+  };
 }
 function platesPerSide(total, bar, denoms) {
   let side = (total - bar) / 2;
@@ -4965,7 +5609,153 @@ function slotsFor(program, dateStr) {
    slot on today's date, with the sets, reps and effort it would have had, and
    every load still comes from the same estimator. */
 const weekOn = pr => !!(pr && pr.week && pr.week.on);
-const poolOf = pr => pr && pr.week && pr.week.pool || [];
+/* A block progresses, so the numbers can change while the way you train does not:
+   `week.weeks` holds a list per week, keyed by its Monday, and any week without
+   one of its own uses `pool`, the list that repeats. The date picks between them,
+   so nothing has to be switched over on a Monday morning. */
+const ownWeek = (pr, dateStr) => {
+  const w = pr && pr.week && pr.week.weeks;
+  return w && w[weekStartOf(dateStr)] || null;
+};
+const poolOf = (pr, dateStr) => ownWeek(pr, dateStr) || pr && pr.week && pr.week.pool || [];
+// Editing goes back where it was read from: that week's own list, or the repeating one.
+const withPool = (pr, dateStr, pool) => {
+  const w = {
+    ...(pr.week || {}),
+    on: true
+  };
+  if (ownWeek(pr, dateStr)) w.weeks = {
+    ...w.weeks,
+    [weekStartOf(dateStr)]: pool
+  };else w.pool = pool;
+  return {
+    ...pr,
+    week: w
+  };
+};
+/* CHANGING ONE WEEK, OR THE REST OF THE BLOCK. The same piece of work keeps the same
+   id in every week's list, which is what lets a change made in one be carried to the
+   others. A block written with separate ids is lined up once, on the way in, by
+   counting: the second Bench of one week is the second Bench of the next. */
+function alignWeeks(pr) {
+  const w = pr && pr.week && pr.week.weeks;
+  if (!w) return pr;
+  const keys = Object.keys(w).sort(),
+    first = w[keys[0]] || [],
+    ids = new Set(first.map(e => e.id));
+  let touched = false;
+  const out = {};
+  for (const k of keys) {
+    if (k === keys[0] || w[k].some(e => ids.has(e.id))) {
+      out[k] = w[k];
+      continue;
+    }
+    const seen = {};
+    out[k] = w[k].map(e => {
+      const n = seen[e.ex] = (seen[e.ex] || 0) + 1;
+      const twin = first.filter(x => x.ex === e.ex)[n - 1];
+      return twin ? {
+        ...e,
+        id: twin.id
+      } : e;
+    });
+    touched = true;
+  }
+  return touched ? {
+    ...pr,
+    week: {
+      ...pr.week,
+      weeks: out
+    }
+  } : pr;
+}
+const laterWeeks = (pr, dateStr) => ownWeek(pr, dateStr) ? Object.keys(pr.week.weeks).filter(k => k > weekStartOf(dateStr)).sort() : [];
+const WEEK_FIELDS = ["times", "must", "metric", "mode", "sets", "reps", "val", "bo"];
+const WEEK_NUMBERS = ["sets", "reps", "val"];
+function weekDiff(was, now) {
+  const changed = [];
+  for (const e of now) {
+    const b = was.find(x => x.id === e.id);
+    const keys = b ? WEEK_FIELDS.filter(k => k === "bo" ? JSON.stringify(b.bo || null) !== JSON.stringify(e.bo || null) : b[k] !== e[k]) : [];
+    if (keys.length) changed.push({
+      was: b,
+      now: e,
+      keys
+    });
+  }
+  return {
+    changed,
+    added: now.filter(e => !was.some(b => b.id === e.id)),
+    gone: was.filter(b => !now.some(e => e.id === b.id))
+  };
+}
+// The work after the top set, said the same way everywhere the week is written down.
+const backoffTail = e => !e.bo || slotTimed(e) ? "" : ` + ${e.bo.sets}×${e.bo.reps} @ ${e.bo.mode === "pct" ? fmt(e.bo.val) + "%" : e.bo.mode === "rir" ? fmt(e.bo.val) + " RIR" : "RPE " + fmt(e.bo.val)}${e.bo.lift && e.bo.lift !== e.ex ? " · " + e.bo.lift : ""}`;
+/* Back-offs carry the same way: the change to their sets, reps and effort, not the
+   numbers. Giving a lift back-offs, or taking them off, is the whole of it. */
+function carryBackoff(e, c, exact) {
+  const b = c.now.bo,
+    a = c.was.bo;
+  if (!b) return null;
+  if (!e.bo || !a) return e.bo && !exact ? e.bo : {
+    ...b
+  };
+  const out = {
+      ...e.bo
+    },
+    step = k => exact ? b[k] : e.bo[k] + (b[k] - a[k]);
+  if ((b.lift || null) !== (a.lift || null)) out.lift = b.lift || null;
+  if (b.sets !== a.sets) out.sets = Math.max(1, Math.min(8, step("sets")));
+  if (b.reps !== a.reps) out.reps = Math.max(1, Math.min(30, step("reps")));
+  if (b.mode !== a.mode) {
+    out.mode = b.mode;
+    out.val = b.val;
+  } else if (b.val !== a.val) out.val = e.bo.mode === b.mode ? clampVal(b.mode, step("val")) : e.bo.val;
+  return out;
+}
+/* A block climbs, so the same CHANGE is carried rather than the same number: half a
+   point off this week is half a point off each week after it, and week five is still
+   the heavy one. `exact` writes the number itself instead, for work that never moves.
+   Going from RPE to a percentage has no difference to carry, so that is written whole. */
+function carryChange(e, c, exact) {
+  const out = {
+      ...e
+    },
+    recast = c.keys.indexOf("mode") >= 0 || c.keys.indexOf("metric") >= 0;
+  for (const k of c.keys) if (WEEK_NUMBERS.indexOf(k) < 0) out[k] = k === "bo" ? carryBackoff(e, c, exact) : c.now[k];
+  if (recast) {
+    out.reps = c.now.reps;
+    out.val = c.now.val;
+  }
+  for (const k of c.keys.filter(x => WEEK_NUMBERS.indexOf(x) >= 0)) {
+    if (recast && k !== "sets") continue;
+    const v = exact ? c.now[k] : e[k] + (c.now[k] - c.was[k]);
+    out[k] = k === "sets" ? Math.max(1, Math.min(12, v)) : k === "reps" ? Math.max(1, Math.min(out.metric === "time" ? 900 : 30, v)) : clampVal(out.mode, v);
+  }
+  if (out.bo && !e.bo) out.sets = 1;
+  return out;
+}
+function spreadWeek(pr, dateStr, was, exact) {
+  const d = weekDiff(was, poolOf(pr, dateStr)),
+    weeks = {
+      ...((pr.week || {}).weeks || {})
+    };
+  for (const k of laterWeeks(pr, dateStr)) {
+    weeks[k] = weeks[k].filter(e => !d.gone.some(g => g.id === e.id)).map(e => {
+      const c = d.changed.find(x => x.now.id === e.id);
+      return c ? carryChange(e, c, exact) : e;
+    }).concat(d.added.filter(a => !weeks[k].some(e => e.id === a.id)).map(a => ({
+      ...a
+    })));
+  }
+  return {
+    ...pr,
+    week: {
+      ...pr.week,
+      weeks
+    }
+  };
+}
 /* What a piece of work IS, which is its lift and the numbers against it. Two
    entries for the same lift are told apart by their prescription, so "squat,
    3x2 @ RPE 8.5" and "squat, 5x2 @ 60%" are two things without either of them
@@ -5009,7 +5799,7 @@ const poolSlot = e => ({
    done, and whether it is already sitting on the day you are looking at. */
 function weekBoard(state, dateStr) {
   const pr = state.program || {},
-    pool = poolOf(pr),
+    pool = poolOf(pr, dateStr),
     days = weekDates(dateStr);
   const rows = pool.map(e => ({
     e,
@@ -11865,7 +12655,7 @@ function TrainTab({
     weekday: "long",
     month: "short",
     day: "numeric"
-  }), weekNo >= 1 ? ` · week ${weekNo}` : ""), board && mode === "train" ? /*#__PURE__*/React.createElement(WeekBoard, {
+  }), weekNo >= 1 ? ` · week ${weekNo}` : ""), board && (mode === "train" || !past) ? /*#__PURE__*/React.createElement(WeekBoard, {
     state: state,
     board: board,
     onEdit: () => setWeekOpen(true),
@@ -12059,14 +12849,16 @@ function TrainTab({
     onPick: name => {
       if (!picking) return;
       if (picking.mode === "pool") {
-        setProgram(pr => ({
-          ...pr,
-          week: {
-            ...(pr.week || {}),
-            on: true,
-            pool: poolOf(pr).concat([poolEntry(name)])
+        setProgram(pr => withPool(pr, day, poolOf(pr, day).concat([poolEntry(name)])));
+        setWeekOpen(true);
+      } else if (picking.mode === "poolbo") {
+        setProgram(pr => withPool(pr, day, poolOf(pr, day).map(x => x.id === picking.id && x.bo ? {
+          ...x,
+          bo: {
+            ...x.bo,
+            lift: name === x.ex ? null : name
           }
-        }));
+        } : x)));
         setWeekOpen(true);
       } else if (picking.mode === "swap") swapSlot(picking.id, name);else if (picking.mode === "bo") writeSlots(slots.map(x => x.id === picking.id ? {
         ...x,
@@ -12236,19 +13028,22 @@ function TrainTab({
   }), /*#__PURE__*/React.createElement(WeekSheet, {
     open: weekOpen,
     onClose: () => setWeekOpen(false),
+    state: state,
     program: program,
-    setPool: fn => setProgram(pr => ({
-      ...pr,
-      week: {
-        ...(pr.week || {}),
-        on: true,
-        pool: fn(poolOf(pr))
-      }
-    })),
+    dateStr: day,
+    setPool: fn => setProgram(pr => withPool(pr, day, fn(poolOf(pr, day)))),
+    onSpread: (was, exact) => setProgram(pr => spreadWeek(pr, day, was, exact)),
     onPick: () => {
       setWeekOpen(false);
       setPicking({
         mode: "pool"
+      });
+    },
+    onPickBoLift: id => {
+      setWeekOpen(false);
+      setPicking({
+        mode: "poolbo",
+        id
       });
     }
     /* Switching on empties the days ahead and keeps them: nothing sits on a
@@ -12259,9 +13054,10 @@ function TrainTab({
         ...pr,
         days: split.days,
         week: {
+          ...(fromBlock ? {} : pr.week || {}),
           on: true,
           parked: split.parked,
-          pool: fromBlock ? poolFromDays(pr.days || {}) : poolOf(pr)
+          pool: fromBlock ? poolFromDays(pr.days || {}) : (pr.week || {}).pool || []
         }
       };
     }),
@@ -13265,7 +14061,7 @@ function WeekBoard({
         color: C.muted,
         marginTop: 2
       }
-    }, slotSummary(r.e, state), (r.e.times || 1) > 1 ? ` · ${r.done} of ${r.e.times}` : "")), r.onToday ? /*#__PURE__*/React.createElement("span", {
+    }, slotSummary(r.e, state), backoffTail(r.e), (r.e.times || 1) > 1 ? ` · ${r.done} of ${r.e.times}` : "")), r.onToday ? /*#__PURE__*/React.createElement("span", {
       style: {
         fontFamily: MONO,
         fontSize: 10.5,
@@ -13410,18 +14206,59 @@ function WeekBoard({
 function WeekSheet({
   open,
   onClose,
+  state,
   program,
+  dateStr,
   setPool,
+  onSpread,
   onPick,
+  onPickBoLift,
   onOn,
   onOff
 }) {
   const [openId, setOpenId] = useState(null);
+  const [base, setBase] = useState(null);
   if (!open) return null;
-  const pool = poolOf(program),
-    on = weekOn(program);
+  const pool = poolOf(program, dateStr),
+    on = weekOn(program),
+    own = !!ownWeek(program, dateStr);
+  const weekOf = dayStart(weekStartOf(dateStr)).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric"
+  });
   const dayCount = Object.keys(program && program.days || {}).length;
-  const patch = (id, p) => setPool(l => l.map(e => e.id === id ? {
+  // What the list looked like before you touched it, so everything changed since can
+  // be offered to the rest of the block in one go rather than a tap at a time.
+  const wk = weekStartOf(dateStr),
+    later = laterWeeks(program, dateStr);
+  const from = base && base.wk === wk ? base.list : null;
+  const mark = () => {
+    if (!from) setBase({
+      wk,
+      list: pool
+    });
+  };
+  const change = fn => {
+    mark();
+    setPool(fn);
+  };
+  const diff = from && later.length ? weekDiff(from, pool) : null;
+  const said = diff ? [["Changed", diff.changed.map(c => c.now.ex)], ["Added", diff.added.map(e => e.ex)], ["Removed", diff.gone.map(e => e.ex)]].filter(([, l]) => l.length).map(([t, l]) => t + " " + l.filter((x, i) => l.indexOf(x) === i).map(shortLift).join(", ")).join(". ") : "";
+  const one = diff && diff.changed.length === 1 && !diff.added.length && !diff.gone.length ? diff.changed[0] : null;
+  const said1 = e => slotSummary(e) + backoffTail(e);
+  const preview = one ? later.map(k => {
+    const e = program.week.weeks[k].find(x => x.id === one.now.id);
+    return e ? dayStart(k).toLocaleDateString(undefined, {
+      month: "short",
+      day: "numeric"
+    }) + ": " + said1(carryChange(e, one, false)) : null;
+  }).filter(Boolean).join("  ·  ") : "";
+  const numbers = !!diff && diff.changed.some(c => c.keys.some(k => WEEK_NUMBERS.indexOf(k) >= 0 || k === "bo" && c.was.bo && c.now.bo));
+  const spread = exact => {
+    onSpread(from, exact);
+    setBase(null);
+  };
+  const patch = (id, p) => change(l => l.map(e => e.id === id ? {
     ...e,
     ...p
   } : e));
@@ -13480,7 +14317,7 @@ function WeekSheet({
         color: C.muted,
         marginTop: 2
       }
-    }, slotSummary(e))), /*#__PURE__*/React.createElement(Stepper, {
+    }, said1(e))), /*#__PURE__*/React.createElement(Stepper, {
       compact: true,
       value: e.times || 1,
       min: 1,
@@ -13518,7 +14355,7 @@ function WeekSheet({
         color: C.red
       }
     })), /*#__PURE__*/React.createElement("button", {
-      onClick: () => setPool(l => l.filter(x => x.id !== e.id)),
+      onClick: () => change(l => l.filter(x => x.id !== e.id)),
       "aria-label": "Remove " + e.ex,
       style: {
         background: "none",
@@ -13538,7 +14375,8 @@ function WeekSheet({
       value: timed ? "time" : e.mode,
       onChange: m => patch(e.id, m === "time" ? {
         metric: "time",
-        reps: 45
+        reps: 45,
+        bo: null
       } : {
         metric: "reps",
         mode: m,
@@ -13560,7 +14398,7 @@ function WeekSheet({
         alignItems: "flex-end",
         marginTop: 11
       }
-    }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+    }, (!e.bo || timed) && /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
       style: {
         fontSize: 10.5,
         color: C.muted,
@@ -13609,11 +14447,167 @@ function WeekSheet({
       onChange: v => patch(e.id, {
         val: v
       })
-    })))));
+    }))), !timed && !isTickOnly(e.ex, state) && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+      style: {
+        ...label,
+        fontSize: 9,
+        color: C.faint,
+        marginTop: 15,
+        display: "flex",
+        justifyContent: "space-between",
+        alignItems: "center"
+      }
+    }, /*#__PURE__*/React.createElement("span", null, "After the top set"), /*#__PURE__*/React.createElement("button", {
+      onClick: () => patch(e.id, e.bo ? {
+        bo: null
+      } : {
+        sets: 1,
+        bo: {
+          sets: 2,
+          reps: 5,
+          mode: e.mode,
+          val: e.mode === "pct" ? 70 : e.mode === "rir" ? 3 : 7
+        }
+      }),
+      style: {
+        background: "none",
+        border: "none",
+        color: C.red,
+        fontWeight: 800,
+        fontSize: 11,
+        cursor: "pointer",
+        padding: "4px 0",
+        letterSpacing: "0.04em"
+      }
+    }, e.bo ? "Remove back-offs" : "+ Back-offs")), e.bo && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+      style: {
+        marginTop: 9
+      }
+    }, /*#__PURE__*/React.createElement(Segmented, {
+      value: e.bo.mode,
+      onChange: m => patch(e.id, {
+        bo: {
+          ...e.bo,
+          mode: m,
+          val: m === "pct" ? 70 : m === "rir" ? 3 : 7
+        }
+      }),
+      options: MODES.map(m => ({
+        value: m.v,
+        label: m.t
+      }))
+    })), /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        gap: 12,
+        flexWrap: "wrap",
+        marginTop: 11,
+        alignItems: "flex-end"
+      }
+    }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 10.5,
+        color: C.muted,
+        marginBottom: 5,
+        fontWeight: 700
+      }
+    }, "Back-off sets"), /*#__PURE__*/React.createElement(Stepper, {
+      compact: true,
+      value: e.bo.sets,
+      min: 1,
+      max: 8,
+      onChange: v => patch(e.id, {
+        bo: {
+          ...e.bo,
+          sets: v
+        }
+      })
+    })), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 10.5,
+        color: C.muted,
+        marginBottom: 5,
+        fontWeight: 700
+      }
+    }, "Back-off reps"), /*#__PURE__*/React.createElement(Stepper, {
+      compact: true,
+      value: e.bo.reps,
+      min: 1,
+      max: 30,
+      onChange: v => patch(e.id, {
+        bo: {
+          ...e.bo,
+          reps: v
+        }
+      })
+    })), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontSize: 10.5,
+        color: C.muted,
+        marginBottom: 5,
+        fontWeight: 700
+      }
+    }, "Back-off " + (e.bo.mode === "pct" ? "%" : e.bo.mode.toUpperCase())), /*#__PURE__*/React.createElement(Stepper, {
+      compact: true,
+      value: e.bo.val,
+      step: 2.5,
+      min: 30,
+      max: 105,
+      rungs: e.bo.mode === "pct" ? null : effortRungs(e.bo.mode),
+      format: e.bo.mode === "pct" ? null : v => effortDigits(v, e.bo.mode),
+      onChange: v => patch(e.id, {
+        bo: {
+          ...e.bo,
+          val: v
+        }
+      })
+    }))), /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: "flex",
+        alignItems: "center",
+        gap: 10,
+        marginTop: 11
+      }
+    }, /*#__PURE__*/React.createElement("button", {
+      onClick: () => {
+        mark();
+        onPickBoLift(e.id);
+      },
+      style: {
+        minWidth: 0,
+        background: "none",
+        border: "none",
+        padding: "4px 0",
+        color: C.muted,
+        fontSize: 11.5,
+        fontWeight: 700,
+        cursor: "pointer",
+        textAlign: "left"
+      }
+    }, "Back-offs run on " + (e.bo.lift || e.ex) + " ›"), e.bo.lift && e.bo.lift !== e.ex && /*#__PURE__*/React.createElement("button", {
+      onClick: () => patch(e.id, {
+        bo: {
+          ...e.bo,
+          lift: null
+        }
+      }),
+      style: {
+        background: "none",
+        border: "none",
+        color: C.red,
+        fontWeight: 800,
+        fontSize: 11,
+        cursor: "pointer",
+        padding: "4px 0"
+      }
+    }, "Same as above"))))));
   };
   return /*#__PURE__*/React.createElement(Sheet, {
     open: open,
-    onClose: onClose,
+    onClose: () => {
+      setBase(null);
+      onClose();
+    },
     title: "Train by the week"
   }, !on ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
     style: {
@@ -13650,7 +14644,14 @@ function WeekSheet({
       lineHeight: 1.55,
       marginBottom: 6
     }
-  }, "Tap a line to set its sets, reps and effort. The tick means every week; the lightning means only if there is time. The number beside it is how many times a week."), pool.map(row), !pool.length && /*#__PURE__*/React.createElement("div", {
+  }, "Tap a line to set its sets, reps and effort. The tick means every week; the lightning means only if there is time. The number beside it is how many times a week."), own && /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 11.5,
+      color: C.faint,
+      lineHeight: 1.5,
+      marginBottom: 6
+    }
+  }, "Week of " + weekOf + ". This week has its own numbers."), pool.map(row), !pool.length && /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: 13,
       color: C.faint,
@@ -13663,7 +14664,10 @@ function WeekSheet({
       width: "100%",
       marginTop: 12
     },
-    onClick: onPick
+    onClick: () => {
+      mark();
+      onPick();
+    }
   }, /*#__PURE__*/React.createElement(Plus, {
     size: 15
   }), " Add a movement"), /*#__PURE__*/React.createElement("div", {
@@ -13692,7 +14696,71 @@ function WeekSheet({
       lineHeight: 1.5,
       marginTop: 8
     }
-  }, "Your week is kept, and any day you emptied comes back if nothing has been put on it since.")));
+  }, "Your week is kept, and any day you emptied comes back if nothing has been put on it since."), said && /*#__PURE__*/React.createElement("div", {
+    style: {
+      position: "sticky",
+      bottom: -18,
+      zIndex: 2,
+      background: C.bg2,
+      paddingBottom: 14,
+      paddingTop: 8
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      border: `1px solid ${tint(C.blue, 0.3)}`,
+      background: tint(C.blue, 0.07),
+      borderRadius: R.ctrl,
+      padding: "11px 13px"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 12,
+      color: C.text,
+      lineHeight: 1.5
+    }
+  }, said + ". " + (later.length === 1 ? "1 later week" : later.length + " later weeks") + " in this block."), preview && /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontFamily: MONO,
+      fontSize: 10.5,
+      color: C.muted,
+      lineHeight: 1.6,
+      marginTop: 4
+    }
+  }, preview), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      gap: 8,
+      marginTop: 9,
+      flexWrap: "wrap"
+    }
+  }, /*#__PURE__*/React.createElement(Btn, {
+    kind: "primary",
+    style: {
+      minHeight: 36,
+      fontSize: 12,
+      padding: "8px 14px"
+    },
+    onClick: () => spread(false)
+  }, "Rest of the block"), /*#__PURE__*/React.createElement(Btn, {
+    kind: "ghost",
+    style: {
+      minHeight: 36,
+      fontSize: 12,
+      padding: "8px 14px"
+    },
+    onClick: () => setBase(null)
+  }, "This week only"), numbers && /*#__PURE__*/React.createElement("button", {
+    onClick: () => spread(true),
+    style: {
+      background: "none",
+      border: "none",
+      color: C.faint,
+      fontWeight: 700,
+      fontSize: 11,
+      cursor: "pointer",
+      padding: "8px 0"
+    }
+  }, "Same numbers every week"))))));
 }
 
 /* ONE DAY, BEING TRAINED. The calendar above it owns which day that is; this
@@ -16132,7 +17200,11 @@ function DayTrainer({
     inputMode: inputMode,
     clip: filming ? (state.clips || {})[filming.id] : null,
     fullQuality: !!(settings || {}).fullClips,
+    sets: ((state.exercises || {})[filming ? filming.ex || sel : sel] || {}).sets,
     onSave: meta => saveClip(filming.id, meta),
+    onBar: bar => updateSet(filming.ex || sel, filming.id, {
+      bar
+    }),
     onDelete: () => {
       dropClip(filming.id);
       setFilming(null);
@@ -17021,9 +18093,13 @@ function HistoryTab({
     inputMode: inputMode,
     clip: filming ? clips[filming.id] : null,
     fullQuality: !!(state.settings || {}).fullClips,
+    sets: sets,
     onSave: meta => {
       saveClip(filming.id, meta);
     },
+    onBar: bar => updateSet(cur, filming.id, {
+      bar
+    }),
     onDelete: () => {
       dropClip(filming.id);
       setFilming(null);
@@ -19142,20 +20218,273 @@ function EditSetSheet({
    choose the resolution and bitrate ourselves — or bring one in from the
    camera roll, which gets shrunk on the way in if it is enormous.
 ------------------------------------------------------------------------ */
+function BarSpeed({
+  set,
+  sets,
+  unit,
+  hue,
+  busy,
+  prog,
+  fail,
+  onMeasure,
+  onStop,
+  onClear
+}) {
+  const b = set && set.bar;
+  if (busy) return /*#__PURE__*/React.createElement("div", {
+    style: {
+      marginBottom: 14
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontWeight: 700,
+      fontSize: 12.5,
+      marginBottom: 8
+    }
+  }, prog < 1 ? "Watching the bar…" : "Finding the reps…"), /*#__PURE__*/React.createElement("div", {
+    style: {
+      height: 4,
+      borderRadius: 3,
+      background: C.line,
+      overflow: "hidden"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      height: "100%",
+      borderRadius: 3,
+      background: hue,
+      width: `${Math.max(3, Math.round(prog * 100))}%`,
+      transition: "width .25s linear"
+    }
+  })), /*#__PURE__*/React.createElement("button", {
+    onClick: onStop,
+    style: {
+      background: "none",
+      border: "none",
+      color: C.faint,
+      fontWeight: 700,
+      fontSize: 11.5,
+      cursor: "pointer",
+      padding: "9px 0 0"
+    }
+  }, "Stop"));
+  if (!b) return /*#__PURE__*/React.createElement("div", {
+    style: {
+      marginBottom: 14
+    }
+  }, fail && /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 12,
+      color: C.muted,
+      lineHeight: 1.5,
+      marginBottom: 9
+    }
+  }, "Couldn't find the reps in this one. It needs the phone still, and the bar and both ends of it in frame for the whole set."), /*#__PURE__*/React.createElement(Btn, {
+    kind: "solid",
+    onClick: onMeasure,
+    style: {
+      width: "100%"
+    }
+  }, fail ? "Try again" : "Measure bar speed"));
+  const max = Math.max(...b.up),
+    slow = barSlow(b),
+    miss = set.reps && b.up.length !== set.reps,
+    rough = (b.n || 0) < 4 || (b.sp || 0) > 0.15;
+  const last = b.up.length - 1,
+    first = b.th[0],
+    end = b.th[last];
+  const grew = last > 0 ? end.map((x, i) => x - first[i]) : [],
+    worst = grew.indexOf(Math.max(...grew));
+  const film = (sets || []).filter(x => x.bar && x.id !== set.id).sort((x, y) => y.ts - x.ts);
+  const cmp = miss || rough ? null : barCompare(set, film);
+  const line = x => `${fmt(x.weight)}×${x.reps}`;
+  return /*#__PURE__*/React.createElement("div", {
+    style: {
+      marginBottom: 14,
+      border: `1px solid ${C.line}`,
+      borderRadius: R.ctrl,
+      padding: "12px 13px"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      justifyContent: "space-between",
+      alignItems: "baseline"
+    }
+  }, /*#__PURE__*/React.createElement("span", {
+    style: {
+      ...label,
+      fontSize: 9.5
+    }
+  }, "Bar speed"), /*#__PURE__*/React.createElement("span", {
+    style: {
+      fontSize: 10.5,
+      color: C.faint
+    }
+  }, "seconds up, each rep")), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      gap: 7,
+      alignItems: "flex-end",
+      marginTop: 11
+    }
+  }, b.up.map((s, i) => /*#__PURE__*/React.createElement("div", {
+    key: i,
+    style: {
+      flex: 1,
+      minWidth: 0,
+      maxWidth: 76,
+      textAlign: "center"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontFamily: MONO,
+      fontSize: b.up.length > 6 ? 10 : 12,
+      fontWeight: 700,
+      marginBottom: 4
+    }
+  }, s.toFixed(b.up.length > 6 ? 1 : 2)), /*#__PURE__*/React.createElement("div", {
+    style: {
+      height: Math.max(6, Math.round(s / max * 54)),
+      borderRadius: 5,
+      background: hue,
+      opacity: i === last && last > 0 ? 1 : 0.55
+    }
+  }), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 10,
+      color: C.faint,
+      marginTop: 4
+    }
+  }, i + 1)))), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 12,
+      color: C.muted,
+      lineHeight: 1.55,
+      marginTop: 10
+    }
+  }, miss ? `It found ${b.up.length} rep${b.up.length === 1 ? "" : "s"} and you logged ${set.reps}, so don't lean on this one.` : slow != null ? `Your last rep was ${Math.round(slow * 100)}% slower than your fastest.${!rough && grew[worst] >= BAR_SURE ? ` It lost most of that in the ${["bottom", "middle", "top"][worst]} third.` : ""}` : rough ? `About ${b.up[0].toFixed(1)}s up.` : `Bottom ${end[0].toFixed(1)}s, middle ${end[1].toFixed(1)}s, top ${end[2].toFixed(1)}s.`, rough && !miss ? " The bar was hard to follow here, so treat it as rough." : ""), cmp && /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 12,
+      color: cmp.say === "faster" ? C.good : C.muted,
+      lineHeight: 1.55,
+      marginTop: 6
+    }
+  }, cmp.say === "same" ? `First rep moved about the same as ${line(cmp.near)} on ${dshort(cmp.near.ts)}.` : `First rep was ${Math.abs(cmp.d).toFixed(1)}s ${cmp.say} than ${line(cmp.near)} on ${dshort(cmp.near.ts)}.`), film.length > 0 && /*#__PURE__*/React.createElement("div", {
+    style: {
+      marginTop: 11,
+      paddingTop: 9,
+      borderTop: `1px solid ${C.line}`
+    }
+  }, film.slice(0, 5).map(x => /*#__PURE__*/React.createElement("div", {
+    key: x.id,
+    style: {
+      display: "flex",
+      justifyContent: "space-between",
+      gap: 10,
+      fontFamily: MONO,
+      fontSize: 11,
+      color: C.faint,
+      padding: "3px 0"
+    }
+  }, /*#__PURE__*/React.createElement("span", null, `${dshort(x.ts)}  ${line(x)}${unit ? " " + unit : ""}`), /*#__PURE__*/React.createElement("span", null, `${x.bar.up[0].toFixed(1)}s${barSlow(x.bar) != null ? `  +${Math.round(barSlow(x.bar) * 100)}%` : ""}`)))), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      gap: 16,
+      marginTop: 9
+    }
+  }, onMeasure && /*#__PURE__*/React.createElement("button", {
+    onClick: onMeasure,
+    style: {
+      background: "none",
+      border: "none",
+      color: C.faint,
+      fontWeight: 700,
+      fontSize: 11,
+      cursor: "pointer",
+      padding: "4px 0"
+    }
+  }, "Measure again"), /*#__PURE__*/React.createElement("button", {
+    onClick: onClear,
+    style: {
+      background: "none",
+      border: "none",
+      color: C.faint,
+      fontWeight: 700,
+      fontSize: 11,
+      cursor: "pointer",
+      padding: "4px 0"
+    }
+  }, "Clear")));
+}
 function ClipSheet({
   open,
   onClose,
   setId,
   ex,
   set,
+  sets,
   unit,
   inputMode,
   clip,
   fullQuality,
   onSave,
+  onBar,
   onDelete
 }) {
   const shrink = useShrinking();
+  /* Bar speed. The live set, not the copy the sheet was opened with, so a reading
+     shows the moment it lands. */
+  const now = (sets || []).find(x => x.id === setId) || set;
+  const canBar = !!onBar && !!set && set.secs == null && !!set.weight;
+  const [bar, setBar] = useState({
+    busy: false,
+    prog: 0,
+    fail: null
+  });
+  const barRun = useRef(0);
+  useEffect(() => {
+    barRun.current++;
+    setBar({
+      busy: false,
+      prog: 0,
+      fail: null
+    });
+  }, [open, setId]);
+  const measure = async given => {
+    const run = ++barRun.current,
+      dead = () => barRun.current !== run;
+    setBar({
+      busy: true,
+      prog: 0,
+      fail: null
+    });
+    try {
+      const b = given || (await clipBlob(setId));
+      const r = b ? await measureBar(b, ex, set.reps, p => {
+        if (!dead()) setBar({
+          busy: true,
+          prog: p,
+          fail: null
+        });
+      }, dead) : {
+        fail: "none"
+      };
+      if (dead()) return;
+      if (r && r.bar) onBar(r.bar);
+      setBar({
+        busy: false,
+        prog: 0,
+        fail: r && r.fail ? r.fail : null
+      });
+    } catch (e) {
+      if (!dead()) setBar({
+        busy: false,
+        prog: 0,
+        fail: "none"
+      });
+    }
+  };
   const [mode, setMode] = useState("idle"); // idle | camera | preview | busy
   const [blob, setBlob] = useState(null);
   const [url, setUrl] = useState(null);
@@ -19382,6 +20711,11 @@ function ClipSheet({
       ...patch
     }));
     reset();
+    // A new clip replaces whatever the old one said, and reads itself.
+    if (canBar) {
+      if (now && now.bar) onBar(undefined);
+      if (set.reps <= 12) measure(b);
+    }
   };
   const remove = async () => {
     try {
@@ -19458,7 +20792,25 @@ function ClipSheet({
       lineHeight: 1.5,
       margin: "-6px 2px 14px"
     }
-  }, shrink.now === setId ? "Making this one smaller in the background — it plays through once. Leave the app open and it finishes on its own." : "Queued to be made smaller. Nothing is waiting on it."), /*#__PURE__*/React.createElement("div", {
+  }, shrink.now === setId ? "Making this one smaller in the background — it plays through once. Leave the app open and it finishes on its own." : "Queued to be made smaller. Nothing is waiting on it."), canBar && /*#__PURE__*/React.createElement(BarSpeed, {
+    set: now,
+    sets: sets,
+    unit: unit,
+    hue: hueFor(ex),
+    busy: bar.busy,
+    prog: bar.prog,
+    fail: bar.fail,
+    onMeasure: () => measure(),
+    onStop: () => {
+      barRun.current++;
+      setBar({
+        busy: false,
+        prog: 0,
+        fail: null
+      });
+    },
+    onClear: () => onBar(undefined)
+  }), /*#__PURE__*/React.createElement("div", {
     style: {
       display: "flex",
       gap: 8
@@ -19543,7 +20895,13 @@ function ClipSheet({
     style: {
       flex: 1
     }
-  }, "Keep"))), !clip && mode === "idle" && /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+  }, "Keep"))), !clip && mode === "idle" && /*#__PURE__*/React.createElement("div", null, canBar && now && now.bar && /*#__PURE__*/React.createElement(BarSpeed, {
+    set: now,
+    sets: sets,
+    unit: unit,
+    hue: hueFor(ex),
+    onClear: () => onBar(undefined)
+  }), /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: 12.5,
       color: C.faint,
@@ -19896,7 +21254,10 @@ function SettingsSheet({
         settings: {
           ...DEFAULT.settings,
           ...(p.settings || {})
-        }
+        },
+        ...(p.program ? {
+          program: alignWeeks(p.program)
+        } : {})
       });
       onClose();
     } catch (e) {
