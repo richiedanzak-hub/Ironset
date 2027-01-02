@@ -1,6 +1,6 @@
 # Ironset
 
-Three web apps with no server, no account and no sign-in. Open the file in a browser, or add it to a phone's home screen. All data stays in that browser's local storage.
+Three web apps and a game, with no server, no account and no sign-in. Open the file in a browser, or add it to a phone's home screen. All data stays in that browser's local storage.
 
 - **`ironset.html`** is a strength-training log for lifters who train by RPE. It is **generated** —
   edit `src/ironset.src.html` and run `node build.mjs`, which compiles the JSX and writes
@@ -48,3 +48,17 @@ Three web apps with no server, no account and no sign-in. Open the file in a bro
   licensed non-commercial only. The app has its own folder so its service worker (scope
   `callwild/`) can't collide with IRONSET's. Real animals vary, so a seasoned caller's ear is still
   the final word.
+
+- **`coldentry/`** (*Cold Entry*) is a first-person room-clearing shooter in Three.js. Graphic violence.
+  Eight rooms, 13 armed hostiles placed differently each run, three difficulties, touch or mouse and
+  keyboard. It uses ES modules, so serve it over HTTP (`npx serve`, then `/coldentry/`) rather than
+  opening the file. There is no build step for the code, but **lighting is pre-computed**: after any
+  change to walls, furniture or lights in `js/level.js`, run `node coldentry/tools/bake.mjs` to rewrite
+  `assets/bake.bin`, or the light will land on the wrong surfaces.
+  - `level.js` layout and lights, `materials.js` surfaces painted in code and the baked-light shader,
+    `ragdoll.js` the body physics, `gore.js` blood, wounds and bullet holes, `enemy.js` sight, hearing,
+    pathfinding and hit detection against the real body mesh, `weapon.js` guns, arms and recoil,
+    `audio.js` every sound, synthesised.
+  - Credits: Three.js (MIT, in `vendor/`), and from its examples the wood and brick textures and the
+    *Vanguard* character with its animations, which is Adobe Mixamo's: free to use in a game, not to
+    resell or hand out on its own. `tools/prep-model.mjs` trims the original file; the colours were changed.

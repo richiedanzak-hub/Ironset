@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cold Entry</title>
+<meta name="claude:search" content="A first-person room-clearing shooter that runs in the browser. Move through a dark house with a rifle and a weapon light, open doors, throw flashbangs and take out every armed hostile. Realistic lighting, blood and ragdoll physics. Works with touch or mouse and keyboard. Mature content: graphic violence.">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0a0a09">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&display=swap" media="print" onload="this.media='all'">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"./vendor/three.module.min.js","three/addons/":"./vendor/jsm/"}}</script>
+</head>
+<body>
+<canvas id="view" aria-label="Game view"></canvas>
+<div id="hud" hidden>
+  <div id="cross"><i></i><i></i><i></i><i></i></div><div id="mark"></div>
+  <div id="left"><b id="foes"></b><span id="place"></span></div>
+  <div id="ammo"><b id="mag"></b><span id="res"></span><em id="bangs"></em></div>
+  <div id="life"><i></i></div><div id="hint"></div>
+  <div id="stick"><i></i></div>
+  <div id="pads">
+    <button id="bFire" aria-label="Fire"><svg viewBox="0 0 24 24"><path d="M12 3v5M12 16v5M3 12h5M16 12h5"/><circle cx="12" cy="12" r="2"/></svg></button>
+    <button id="bAim" aria-label="Aim"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 9v6M9 12h6"/></svg></button>
+    <button id="bReload" aria-label="Reload"><svg viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.2-5.1M19 3v5h-5"/></svg></button>
+    <button id="bBang" aria-label="Throw flashbang"><svg viewBox="0 0 24 24"><path d="M9 8h6v12H9zM10 8V5h4v3M14 5l4 2"/></svg></button>
+    <button id="bDuck" aria-label="Crouch"><svg viewBox="0 0 24 24"><path d="M5 9l7 7 7-7"/></svg></button>
+    <button id="bDoor" hidden>Kick door</button>
+  </div>
+  <button id="bPause" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></svg></button>
+</div>
+<div id="menu">
+  <div class="in">
+    <h1 id="head">Cold Entry</h1>
+    <p id="sub">Armed men are holding the house. Clear every room.</p>
+    <dl id="stats" hidden></dl>
+    <fieldset id="diff"><legend>Difficulty</legend>
+      <label><input type="radio" name="d" value=".7"><span>Recruit</span></label><label><input type="radio" name="d" value="1" checked><span>Operator</span></label><label><input type="radio" name="d" value="1.45"><span>Veteran</span></label></fieldset>
+    <button id="go" disabled>Loading</button>
+    <div id="bar"><i></i></div>
+    <p class="keys desk"><kbd>WASD</kbd> move <kbd>Mouse</kbd> aim <kbd>Right click</kbd> sights <kbd>R</kbd> reload <kbd>E</kbd> door <kbd>G</kbd> flashbang <kbd>C</kbd> crouch <kbd>Shift</kbd> sprint <kbd>F</kbd> light</p>
+    <p class="keys touch">Left thumb moves. Right thumb aims. Hold the phone sideways and wear headphones.</p>
+    <p class="warn">Graphic violence and flashing light.</p>
+  </div>
+</div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
