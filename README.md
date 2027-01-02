@@ -1,6 +1,6 @@
 # Ironset
 
-Three web apps and a game, with no server, no account and no sign-in. Open the file in a browser, or add it to a phone's home screen. All data stays in that browser's local storage.
+Three web apps and two games, with no server, no account and no sign-in. Open the file in a browser, or add it to a phone's home screen. All data stays in that browser's local storage.
 
 - **`ironset.html`** is a strength-training log for lifters who train by RPE. It is **generated** —
   edit `src/ironset.src.html` and run `node build.mjs`, which compiles the JSX and writes
@@ -62,3 +62,23 @@ Three web apps and a game, with no server, no account and no sign-in. Open the f
   - Credits: Three.js (MIT, in `vendor/`), and from its examples the wood and brick textures and the
     *Vanguard* character with its animations, which is Adobe Mixamo's: free to use in a game, not to
     resell or hand out on its own. `tools/prep-model.mjs` trims the original file; the colours were changed.
+
+- **`shortfinal/`** (*Short Final*) is a twin-jet landing simulator in Three.js, flown onto runway 19 at
+  Jackson Hole, Wyoming. Five flights (morning, crosswind, snow, night, one engine out), starts from 6, 3
+  or 1 mile, three levels of help, an autopilot that lands itself, a graded debrief and a replay. Touch,
+  keyboard, mouse or gamepad. It uses ES modules, so serve it over HTTP (`npx serve`, then
+  `/shortfinal/`) rather than opening the file. There is no build step. Not for real flight training.
+  - `physics.js` is the flight model, landing gear, wind, autopilot and grading, with no graphics in it, so
+    it also runs in Node. `world.js` holds the five flights and the renderer, `terrain.js`, `scenery.js`,
+    `atmos.js` and `weather.js` the place and its sky, `jet.js` the aircraft, `cockpit.js`, `displays.js`
+    and `hud.js` the flight deck, `cameras.js` the outside views and replay, `audio.js` the sound,
+    `controls.js` input, `main.js` the game itself.
+  - World frame: the origin is the runway 19 threshold, the jet lands toward -z, +x is to its right, and
+    metres throughout.
+  - The terrain in `assets/` was prepared from public data by the Python scripts in `tools/geo/`, run in the
+    order `dem`, `s2`, `hier`, `hier4`, `lid`, `lid4`, `build`, `near`, `detail`. They download a lot of
+    source data and are kept for reference; the game does not need them.
+  - Credits: elevation and lidar from the U.S. Geological Survey 3D Elevation Program (public domain).
+    Ground colour contains modified Copernicus Sentinel data 2025. Radio and cockpit voices made with Kokoro
+    (Apache 2.0). Three.js (MIT, in `vendor/`). Engine, wind and warning sounds are synthesised. The
+    airline, its callsign and its flights are made up.

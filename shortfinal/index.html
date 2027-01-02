@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Short Final</title>
+<meta name="claude:search" content="A realistic airliner landing simulator that runs in the browser. Fly a 150-seat twinjet down to Jackson Hole Airport under the Grand Teton, built from real elevation, laser-scan and satellite data. Working cockpit displays, head-up display, autopilot, crosswind, snow, night and engine-failure approaches, touchdown scoring and replays. Works with touch, keyboard or gamepad.">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0b1016">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=B612+Mono:wght@400;700&family=B612:wght@400;700&family=Barlow+Condensed:wght@600&display=swap">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"./vendor/three.module.min.js","three/addons/":"./vendor/jsm/"}}</script>
+</head>
+<body>
+<canvas id="view" aria-label="View from the aircraft"></canvas>
+<canvas id="hud" aria-hidden="true"></canvas>
+<p id="coach" role="status"></p>
+
+<div id="fly" hidden>
+  <div id="top">
+    <button id="bView" aria-label="Change view">View</button><button id="bAp" aria-pressed="false">Autopilot</button><button id="bGa">Go around</button>
+    <button id="bPause" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></svg></button>
+  </div>
+  <div id="throttle" class="t"><span class="d" style="top:3%">Full</span><span class="d" id="autoLab" style="top:31%">Auto</span><span class="d" style="top:72%">Idle</span><span class="d" style="top:95%">Rev</span><i id="lever"></i></div>
+  <div id="sys"><button id="bGear" aria-pressed="true"><small>Gear</small><b>Down</b></button><button id="bFup" aria-label="Flaps up one step"><small>Flaps</small><b>Up</b></button><button id="bFdn" aria-label="Flaps down one step"><small id="fl">Full</small><b>Down</b></button><button id="bBrk" hidden><small>Hold</small><b>Brake</b></button></div>
+  <div id="rudder" class="t" aria-label="Rudder"><i></i><span>Rudder</span></div>
+  <div id="stick" class="t" aria-label="Sidestick"><i></i></div>
+</div>
+
+<div id="menu" class="sheet">
+  <div id="col">
+    <header><h1>Short Final</h1><p>You have a twinjet, a runway in the mountains and one job.</p></header>
+    <div id="flights" role="radiogroup" aria-label="Choose an approach"></div>
+  </div>
+  <div id="side">
+    <p id="metar"></p>
+    <fieldset><legend>Start</legend><label><input type="radio" name="dist" value="6"><span>6 miles</span></label><label><input type="radio" name="dist" value="3" checked><span>3 miles</span></label><label><input type="radio" name="dist" value="1"><span>1 mile</span></label></fieldset>
+    <fieldset><legend>Help</legend><label><input type="radio" name="help" value="2" checked><span>Assisted</span></label><label><input type="radio" name="help" value="1"><span>Standard</span></label><label><input type="radio" name="help" value="0"><span>Manual</span></label></fieldset>
+    <p id="helpNote"></p>
+    <button id="go" class="main" disabled>Loading</button>
+    <button id="demo" class="link" disabled>Watch the autopilot land it</button>
+    <div id="bar"><i></i></div>
+  </div>
+</div>
+
+<div id="pause" class="sheet" hidden><div class="card">
+  <h2>Paused</h2>
+  <div class="row"><button id="pGo" class="main">Keep flying</button><button id="pRe">Start again</button><button id="pMenu">Change flight</button></div>
+  <label class="sw"><input type="checkbox" id="oInv"><span>Push the stick up to raise the nose</span></label><label class="sw"><input type="checkbox" id="oHud" checked><span>Head-up display</span></label><label class="sw"><input type="checkbox" id="oSnd" checked><span>Sound</span></label>
+  <dl class="keys desk"><dt>Arrows</dt><dd>Sidestick, down raises the nose</dd><dt>W S</dt><dd>Thrust, S again on the ground for reverse</dd><dt>A D</dt><dd>Rudder and steering</dd><dt>F V</dt><dd>Flaps down, up</dd><dt>G</dt><dd>Landing gear</dd><dt>B</dt><dd>Brakes</dd><dt>X</dt><dd>Speed brake</dd><dt>T</dt><dd>Autothrust</dd><dt>Z</dt><dd>Autopilot</dd><dt>C</dt><dd>Change view</dd><dt>Drag</dt><dd>Look around</dd><dt>M</dt><dd>Steer with the mouse</dd></dl>
+  <p class="touchnote">Right thumb is the sidestick: pull down to raise the nose. Left thumb is thrust. Drag anywhere else to look around.</p>
+</div></div>
+
+<div id="result" class="sheet" hidden><div class="card">
+  <div id="rHead"><b id="grade"></b><div><h2 id="rTitle"></h2><p id="rSub"></p></div></div>
+  <table id="rows"></table>
+  <canvas id="chart" width="720" height="330" role="img" aria-label="Your approach against the ideal path"></canvas>
+  <div class="row"><button id="rAgain" class="main">Fly it again</button><button id="rReplay">Watch replay</button><button id="rMenu">Change flight</button></div>
+</div></div>
+<button id="replayOut" hidden>Close replay</button>
+<div id="black"></div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
